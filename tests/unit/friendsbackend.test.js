@@ -163,3 +163,15 @@ describe('small hardening fixes', () => {
     expect(csv).toContain('"a\rb"');
   });
 });
+
+import { isPaymentUrl } from '../../js/pro.js';
+describe('payment redirects', () => {
+  it('only follows Stripe or Stripe https addresses', () => {
+    expect(isPaymentUrl('https://checkout.stripe.com/c/pay/x')).toBe(true);
+    expect(isPaymentUrl('https://billing.stripe.com/p/session/y')).toBe(true);
+    expect(isPaymentUrl('https://evil.example.com/stripe.com')).toBe(false);
+    expect(isPaymentUrl('https://stripe.com.evil.io/')).toBe(false);
+    expect(isPaymentUrl('http://checkout.stripe.com/')).toBe(false);
+    expect(isPaymentUrl('javascript:alert(1)')).toBe(false);
+  });
+});

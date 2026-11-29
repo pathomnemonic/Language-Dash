@@ -41,6 +41,8 @@ describe('the word pool adapts to the learner', () => {
     const pool = adaptPool(cards, 80, () => 0.99);
     expect(Math.max(...pool.map((c) => c.rank))).toBe(80);
     const stretch = adaptPool(cards, 80, () => 0.01);
-    expect(Math.min(...stretch.map((c) => c.rank))).toBe(81);
+    expect(Math.min(...stretch.map((c) => c.rank))).toBe(1);
+    expect(Math.max(...stretch.map((c) => c.rank))).toBe(140);
+    expect(adaptPool(cards.slice(200, 215), 80, () => 0.99).length).toBe(15);
   });
 });

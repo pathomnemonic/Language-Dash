@@ -149,6 +149,14 @@ export class TrailSystem {
   }
 
   getConfig() {
+    // read from storage at most twice a second, not on every frame
+    if (this._cfgAt !== undefined && this.time >= this._cfgAt && this.time - this._cfgAt < 0.5 && this._cfgFor === this.overrideId) return this._cfg;
+    this._cfgAt = this.time; this._cfgFor = this.overrideId;
+    this._cfg = this._readConfig();
+    return this._cfg;
+  }
+
+  _readConfig() {
     var equipped = storage.get('equipped');
     var trailId = this.overrideId || (equipped && equipped.trail) || 'trail_none';
     return TRAIL_CONFIGS[trailId] || null;
