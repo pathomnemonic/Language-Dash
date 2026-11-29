@@ -387,9 +387,12 @@ var leaderboard = {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return Promise.resolve({ success: false, error: 'Enter a valid email address.' });
     }
+    // A real login already has its email, and changing it is not what this is for; a signed out visitor gets a sign-in link that
+    // never creates an account (an account is made on purpose, in the account screen).
+    if (_userId && !isGuestUser(_session && _session.user)) return Promise.resolve({ success: false, error: 'You are already signed in.' });
     var request = _userId
       ? _client.auth.updateUser({ email: email })
-      : _client.auth.signInWithOtp({ email: email });
+      : _client.auth.signInWithOtp({ email: email, options: { shouldCreateUser: false } });
     return request.then(function (res) {
       if (res.error) return { success: false, error: res.error.message };
       return { success: true, error: null };
@@ -1098,8 +1101,9 @@ var leaderboard = {
   searchPlayers: function (queryStr) {
     if (!_client || !queryStr || typeof queryStr !== 'string') return Promise.resolve([]);
 
-    var sanitized = queryStr.trim().slice(0, 50);
-    if (sanitized.length === 0) return Promise.resolve([]);
+    // % _ and backslash are wildcards in LIKE; a player typing one means the character itself
+    var sanitized = queryStr.trim().slice(0, 50).replace(/[\\%_]/g, function (c) { return '\\' + c; });
+    if (sanitized.replace(/\\/g, '').length === 0) return Promise.resolve([]);
 
     return _client
       .from('player_profiles')
@@ -1134,38 +1138,39 @@ var leaderboard = {
       return Promise.resolve({ success: false, error: 'Cannot friend yourself' });
     }
 
-    // Check if target has blocked the requester
+    // A block in either direction stops the request. If the check itself fails, nothing is sent (it never fails open).
+    var me = _userId;
     return _client
       .from('friend_blocks')
       .select('id')
-      .eq('blocker_id', targetUserId)
-      .eq('blocked_id', _userId)
+      .or('and(blocker_id.eq.' + targetUserId + ',blocked_id.eq.' + me + '),and(blocker_id.eq.' + me + ',blocked_id.eq.' + targetUserId + ')')
       .limit(1)
       .then(function (blockRes) {
-        var blockData;
-        try { blockData = requireSuccess(blockRes, 'Check block'); } catch (e) { blockData = []; }
-        if (blockData && blockData.length > 0) {
+        if (blockRes && blockRes.error) return { success: false, error: 'Could not send the request just now. Please try again.' };
+        if (blockRes && blockRes.data && blockRes.data.length > 0) {
           return { success: false, error: 'Unable to send request' };
         }
 
         return _client
           .from('friends')
           .insert({
-            requester_id: _userId,
+            requester_id: me,
             addressee_id: targetUserId,
             status: 'pending'
           })
           .then(function (res) {
-            try {
-              requireSuccess(res, 'sendFriendRequest');
-              return { success: true, error: null };
-            } catch (e) {
-              // Duplicate constraint = already sent
-              if (res.error && res.error.code === '23505') {
-                return { success: false, error: 'Request already sent' };
-              }
-              return { success: false, error: e.message };
+            if (!res.error) return { success: true, error: null };
+            // The row exists already. If it is my own request that was declined, send it again; any other state is "already sent".
+            if (res.error.code === '23505') {
+              return _client.from('friends').update({ status: 'pending' })
+                .eq('requester_id', me).eq('addressee_id', targetUserId).eq('status', 'declined').select('id')
+                .then(function (r2) {
+                  if (!r2.error && Array.isArray(r2.data) && r2.data.length > 0) return { success: true, error: null };
+                  return { success: false, error: 'Request already sent' };
+                });
             }
+            if (isNotMemberError(res.error)) onNotMember();
+            return { success: false, error: res.error.message || 'Could not send the request.' };
           });
       }).catch(function (e) {
         return { success: false, error: e.message };
@@ -1190,9 +1195,12 @@ var leaderboard = {
       .eq('id', requestId)
       .eq('addressee_id', _userId)
       .eq('status', 'pending')
+      .select('id')
       .then(function (res) {
         try {
-          requireSuccess(res, 'acceptFriendRequest');
+          var rows = requireSuccess(res, 'acceptFriendRequest');
+          // nothing changed means the request is gone, or was already answered: say so instead of reporting success
+          if (!Array.isArray(rows) || rows.length === 0) return { success: false, error: 'That request is no longer waiting.' };
           return { success: true, error: null };
         } catch (e) {
           return { success: false, error: e.message };
@@ -1220,9 +1228,12 @@ var leaderboard = {
       .eq('id', requestId)
       .eq('addressee_id', _userId)
       .eq('status', 'pending')
+      .select('id')
       .then(function (res) {
         try {
-          requireSuccess(res, 'declineFriendRequest');
+          var rows = requireSuccess(res, 'declineFriendRequest');
+          // nothing changed means the request is gone, or was already answered: say so instead of reporting success
+          if (!Array.isArray(rows) || rows.length === 0) return { success: false, error: 'That request is no longer waiting.' };
           return { success: true, error: null };
         } catch (e) {
           return { success: false, error: e.message };
@@ -1238,28 +1249,27 @@ var leaderboard = {
    * @param {string} friendUserId
    * @returns {Promise<{success: boolean, error: string|null}>}
    */
-  removeFriend: function (friendUserId) {
+  removeFriend: function (friendUserId, opts) {
     if (!_client || !isMemberNow()) {
       return Promise.resolve({ success: false, error: 'Not authenticated' });
     }
-
-    // Delete both directions (only one will exist, but this is safe)
-    var q1 = _client
-      .from('friends')
-      .delete()
-      .eq('requester_id', _userId)
-      .eq('addressee_id', friendUserId)
-      .eq('status', 'accepted');
-
-    var q2 = _client
-      .from('friends')
-      .delete()
-      .eq('requester_id', friendUserId)
-      .eq('addressee_id', _userId)
-      .eq('status', 'accepted');
-
-    return Promise.all([q1, q2]).then(function () {
-      return { success: true, error: null };
+    // Normally only an accepted friendship is removed; a block (opts.all) also clears pending and declined requests, so nothing
+    // is left in either direction
+    var everything = !!(opts && opts.all);
+    function del(requester, addressee) {
+      var q = _client.from('friends').delete().eq('requester_id', requester).eq('addressee_id', addressee);
+      if (!everything) q = q.eq('status', 'accepted');
+      return q.select('id');
+    }
+    // Delete both directions (only one will exist, but this is safe), and look at what the database said
+    return Promise.all([del(_userId, friendUserId), del(friendUserId, _userId)]).then(function (results) {
+      var removed = 0;
+      for (var i = 0; i < results.length; i++) {
+        var res = results[i];
+        if (res && res.error) return { success: false, error: res.error.message || 'Could not remove the friend.' };
+        removed += Array.isArray(res && res.data) ? res.data.length : 0;
+      }
+      return { success: true, error: null, removed: removed };
     }).catch(function (e) {
       return { success: false, error: e.message };
     });
@@ -1280,9 +1290,10 @@ var leaderboard = {
     }
 
     // Remove existing friendship first
-    var removeFriend = leaderboard.removeFriend(targetUserId);
+    var removeFriend = leaderboard.removeFriend(targetUserId, { all: true });
 
-    return removeFriend.then(function () {
+    return removeFriend.then(function (removed) {
+      if (removed && removed.success === false) return { success: false, error: removed.error || 'Could not block this player.' };
       return _client
         .from('friend_blocks')
         .insert({
@@ -1494,7 +1505,10 @@ var leaderboard = {
     return _client.rpc('get_feed', { p_limit: opts.limit || 40, p_before: opts.before || null, p_scope: opts.scope || 'all' })
       .then(function (res) {
         if (!res.error) return res.data || [];
-        // An older database has no get_feed: fall back to reading the table (no kudos there)
+        // Only an older database that has no get_feed falls back to reading the table (no kudos there); any other error shows no feed
+        // rather than reading around the function that applies the privacy rules
+        var missing = res.error.code === 'PGRST202' || res.error.code === '42883' || /could not find the function|does not exist/i.test(res.error.message || '');
+        if (!missing) return [];
         var since = new Date(Date.now() - 14 * 86400000).toISOString();
         return _client.from('activity_events')
           .select('id, user_id, kind, payload, created_at')
@@ -1751,6 +1765,7 @@ var leaderboard = {
    * @param {object} [options]
    * @param {string} [options.mode]
    * @param {number} [options.limit]
+   * @param {string} [options.season] a season key (default: the current season)
    * @returns {Promise<object[]>}
    */
   getFriendScores: function (options) {
@@ -1776,6 +1791,8 @@ var leaderboard = {
       if (options.mode) {
         query = query.eq('mode', options.mode);
       }
+      // one best per friend per season: this week's unless another season is named (mixing seasons showed old scores)
+      query = query.eq('season', options.season || getSeasonKey());
 
       return query.then(function (res) {
         try {

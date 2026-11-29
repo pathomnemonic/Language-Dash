@@ -66,8 +66,11 @@ export function adaptPool(cards, frontier, rng, stretch) {
   var chance = typeof stretch === 'number' ? stretch : 0.15;
   var limit = frontier + 60;
   var inside = cards.filter(function (c) { return (c.rank || 0) <= frontier || !c.rank; });
-  if (inside.length < 30) return cards; // too few to deal from: use everything rather than repeat the same few
+  if (inside.length < 30) {
+    // too few to deal from: widen to the easiest 60 words rather than hand a beginner the whole deck
+    return cards.slice().sort(function (a, b) { return (a.rank || 0) - (b.rank || 0); }).slice(0, Math.min(cards.length, 60));
+  }
   var beyond = cards.filter(function (c) { return c.rank > frontier && c.rank <= limit; });
   var useStretch = beyond.length > 0 && (rng || Math.random)() < chance;
-  return useStretch ? beyond : inside;
+  return useStretch ? inside.concat(beyond) : inside; // a stretch run is the usual words with a few harder ones mixed in
 }
