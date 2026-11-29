@@ -66,7 +66,8 @@ async function open() {
 
 const actions = {
   async clickRandom() {
-    const el = await page.evaluateHandle((avoidSrc) => {
+    const roll = rng(); // (drawn here, from the seeded generator, so the same seed clicks the same things)
+    const el = await page.evaluateHandle(([avoidSrc, roll]) => {
       const avoid = new RegExp(avoidSrc, 'i');
       const els = [...document.querySelectorAll('button, a[href], summary, [role="button"], [role="switch"], [role="tab"], select, input, .shop-item, .nav-item')].filter((e) => {
         if (e.checkVisibility && !e.checkVisibility({ checkVisibilityCSS: true })) return false;
@@ -74,8 +75,8 @@ const actions = {
         if (r.width < 4 || r.height < 4 || e.disabled) return false;
         return !avoid.test((e.textContent || '') + (e.getAttribute('aria-label') || '') + (e.id || ''));
       });
-      return els[Math.floor(Math.random() * els.length)] || null;
-    }, AVOID.source);
+      return els[Math.floor(roll * els.length)] || null;
+    }, [AVOID.source, roll]);
     const h = el.asElement();
     if (h) { current = 'click ' + (await h.evaluate((e) => (e.id || e.className || e.tagName).toString().slice(0, 30)).catch(() => '?')); await h.click({ timeout: 1500, force: rng() < 0.2 }).catch(() => {}); }
   },
