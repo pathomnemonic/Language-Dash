@@ -94,7 +94,7 @@ describe('leaderboard screen', () => {
       toast() {},
       getRoomCode: () => ''
     });
-    expect(root.textContent).toMatch(/not set up/i);
+    expect(root.textContent).toMatch(/not available right now/i);
   });
 
   it('renders remote names as text, never markup', async () => {

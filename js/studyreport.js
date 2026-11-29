@@ -69,8 +69,8 @@ export function reportToText(r) {
 function csvCell(v) {
   var s = String(v === null || v === undefined ? '' : v);
   // a leading = + - @ would be read as a formula by a spreadsheet
-  if (/^[=+\-@]/.test(s)) s = "'" + s;
-  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
 /** The per-topic numbers as a spreadsheet. */

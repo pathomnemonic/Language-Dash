@@ -1101,8 +1101,9 @@ var leaderboard = {
   searchPlayers: function (queryStr) {
     if (!_client || !queryStr || typeof queryStr !== 'string') return Promise.resolve([]);
 
-    var sanitized = queryStr.trim().slice(0, 50);
-    if (sanitized.length === 0) return Promise.resolve([]);
+    // % _ and backslash are wildcards in LIKE; a player typing one means the character itself
+    var sanitized = queryStr.trim().slice(0, 50).replace(/[\\%_]/g, function (c) { return '\\' + c; });
+    if (sanitized.replace(/\\/g, '').length === 0) return Promise.resolve([]);
 
     return _client
       .from('player_profiles')

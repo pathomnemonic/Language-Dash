@@ -147,3 +147,19 @@ describe('linking an email', () => {
     expect(r.success).toBe(false);
   });
 });
+
+import { isPrivateHost } from '../../js/publicurl.js';
+import { reportToCsv } from '../../js/studyreport.js';
+
+describe('small hardening fixes', () => {
+  it('isPrivateHost covers link-local and trailing-dot hosts', () => {
+    expect(isPrivateHost('169.254.169.254')).toBe(true);
+    expect(isPrivateHost('localhost.')).toBe(true);
+    expect(isPrivateHost('example.com')).toBe(false);
+  });
+  it('CSV cells starting with tab or CR are neutralised and CR is quoted', () => {
+    const csv = reportToCsv({ subjects: [{ subject: '\t=1+1', correct: 1, wrong: 0, accuracy: 100, mastery: 'a\rb' }] });
+    expect(csv).toContain("'\t=1+1");
+    expect(csv).toContain('"a\rb"');
+  });
+});
