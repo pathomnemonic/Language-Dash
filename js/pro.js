@@ -558,13 +558,23 @@ export function hasAccount(lb) {
   return !!(lb && lb.isAuthenticated && lb.isAuthenticated() && !(lb.isGuest && lb.isGuest()));
 }
 
+/** A payment or billing page must be on Stripe ; anything else the server sends back is not followed. */
+export function isPaymentUrl(u) {
+  try {
+    var x = new URL(String(u));
+    if (x.protocol !== 'https:') return false;
+    var h = x.hostname.toLowerCase();
+    return h === 'stripe.com' || h.endsWith('.stripe.com');
+  } catch (e) { return false; }
+}
+
 /** Send the player to Stripe to pay for a plan (or the library). Resolves {ok: false, error} if it could not start; on success the page leaves. */
 export function webBuy(productId, lb, nav) {
   if (!lb || !lb.proFunction) return Promise.resolve({ ok: false, error: 'Web payments are not available right now.' });
   if (!lb.isAuthenticated || !lb.isAuthenticated()) return Promise.resolve({ ok: false, needsAccount: true, error: lb.isSignedIn && lb.isSignedIn() && !(lb.isGuest && lb.isGuest()) ? 'Create your Language Dash account first (Friends → Account), then try again.' : 'Signing in is needed first. Open Friends → Account, then try again.' });
   if (!hasAccount(lb)) return Promise.resolve({ ok: false, needsAccount: true, error: 'Create a free account first (Friends → Account), so Pro stays with you.' });
   return lb.proFunction('checkout', { plan: productId }).then(function (r) {
-    if (r && r.url && /^https:\/\//.test(r.url)) { markPaymentPending(); (nav || function (u) { window.location.assign(u); })(r.url); return { ok: true, redirected: true }; }
+    if (r && r.url && isPaymentUrl(r.url)) { markPaymentPending(); (nav || function (u) { window.location.assign(u); })(r.url); return { ok: true, redirected: true }; }
     return { ok: false, error: (r && r.error) || 'Could not start the payment.' };
   });
 }
@@ -621,7 +631,7 @@ export function buyPremiumItem(item, lb, nav) {
   }
   if (!lb.proFunction) return Promise.resolve({ ok: false, error: 'Payments are not available right now.' });
   return lb.proFunction('item', { item: item.id, name: item.name }).then(function (r) {
-    if (r && r.url && /^https:\/\//.test(r.url)) { markPaymentPending(); (nav || function (u) { window.location.assign(u); })(r.url); return { ok: true, redirected: true }; }
+    if (r && r.url && isPaymentUrl(r.url)) { markPaymentPending(); (nav || function (u) { window.location.assign(u); })(r.url); return { ok: true, redirected: true }; }
     var msg = (r && r.error) || 'Could not start the payment.';
     if (/unknown request/i.test(msg)) { _itemsCap = false; msg = 'Locker items are not switched on just yet. You have not been charged.'; }
     return { ok: false, error: msg };
@@ -648,7 +658,7 @@ export function waitForWebItem(lb, itemId, o) {
 export function webManage(lb, nav, opts) {
   if (!lb || !lb.proFunction) return Promise.resolve({ ok: false, error: 'Not available right now.' });
   return lb.proFunction('portal', opts && opts.cancel ? { cancel: true } : undefined).then(function (r) {
-    if (r && r.url && /^https:\/\//.test(r.url)) { (nav || function (u) { window.location.assign(u); })(r.url); return { ok: true }; }
+    if (r && r.url && isPaymentUrl(r.url)) { (nav || function (u) { window.location.assign(u); })(r.url); return { ok: true }; }
     return { ok: false, error: (r && r.error) || 'Could not open the billing page.' };
   });
 }
