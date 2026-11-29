@@ -73,6 +73,7 @@ var _membershipFor = null;   // the user id the membership answer belongs to
 var _membershipPromise = null;
 var _membershipError = null;
 var _pendingAppleToken = '';
+var _pendingAppleCode = null; // { code, at }: the iOS one-time code, kept until the login is a member (Apple lets it live about five minutes)
 var DB_SCHEMA = 'language_dash';
 var REMOVE_SIGNIN_CONFIRM = 'REMOVE MY SIGN-IN';
 
@@ -195,6 +196,11 @@ function tellListeners(event) {
 }
 
 function sendPendingAppleToken() {
+  if (_pendingAppleCode && isMemberNow()) {
+    var pc = _pendingAppleCode;
+    _pendingAppleCode = null;
+    if (Date.now() - pc.at < 4 * 60 * 1000) leaderboard.proFunction('apple_code', { code: pc.code });
+  }
   if (!_pendingAppleToken || !isMemberNow()) return;
   var tok = _pendingAppleToken;
   _pendingAppleToken = '';
@@ -509,8 +515,8 @@ var leaderboard = {
       return authorizeWithApple().then(function (a) {
         return _client.auth.signInWithIdToken({ provider: 'apple', token: a.identityToken, nonce: a.nonce }).then(function (res) {
           if (res.error) return { success: false, error: providerError(res.error, 'Apple', false) };
-          // Keep a revocable token server side (an App Store rule for deleting the account); never blocks signing in.
-          if (a.authorizationCode) setTimeout(function () { leaderboard.proFunction('apple_code', { code: a.authorizationCode }); }, 500);
+          // Keep a revocable token server side (an App Store rule for deleting the account); never blocks signing in. Sent only once this login is a Language Dash member.
+          if (a.authorizationCode) { _pendingAppleCode = { code: a.authorizationCode, at: Date.now() }; setTimeout(function () { sendPendingAppleToken(); }, 0); }
           return { success: true, redirected: false, error: null };
         });
       }).catch(function (e) {

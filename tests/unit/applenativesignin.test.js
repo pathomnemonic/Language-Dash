@@ -12,6 +12,7 @@ vi.mock('../../js/applenative.js', async (orig) => ({
 }));
 vi.mock('@capacitor/browser', () => ({ Browser: { open: async (o) => { calls.push(['browser', o.url]); }, close: async () => {} } }));
 
+let memberNow = true;
 function fakeClient() {
   return {
     auth: {
@@ -22,6 +23,7 @@ function fakeClient() {
       linkIdentity: async (a) => { calls.push(['link', a]); return { data: { url: 'https://appleid.apple.com/auth' }, error: null }; },
       signInAnonymously: async () => ({ data: { session: { user: { id: 'anon', is_anonymous: true } } } })
     },
+    rpc: async (name) => (name === 'my_membership' ? { data: { member: memberNow, joined_at: memberNow ? 'x' : null }, error: null } : { data: null, error: null }),
     functions: { invoke: async (name, o) => { calls.push(['fn', name, o.body]); return { data: { ok: true }, error: null }; } }
   };
 }
@@ -39,7 +41,7 @@ async function boot() {
 describe('native Sign in with Apple (iPhone and iPad)', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout'] });
-    calls = []; nativeApple = true;
+    calls = []; nativeApple = true; memberNow = true;
     user = { id: 'u1', email: 'a@b.co', is_anonymous: false };
     sheet = async () => ({ identityToken: 'tok', nonce: 'raw', authorizationCode: 'code-1234567890' });
   });
@@ -47,12 +49,26 @@ describe('native Sign in with Apple (iPhone and iPad)', () => {
 
   it('signs in with the token and the raw nonce, then keeps a revocable token server side', async () => {
     const lb = await boot();
+    await lb.refreshMembership(true);
     const res = await lb.signInWithProvider('apple', { link: false });
     expect(res).toMatchObject({ success: true, redirected: false });
     expect(calls[0]).toEqual(['idtoken', { provider: 'apple', token: 'tok', nonce: 'raw' }]);
     await vi.advanceTimersByTimeAsync(600);
     expect(calls.find((c) => c[0] === 'fn')).toEqual(['fn', 'ld-pro-checkout', { action: 'apple_code', code: 'code-1234567890' }]);
     expect(calls.find((c) => c[0] === 'browser')).toBeUndefined();
+  });
+
+  it('holds the Apple code until the login has a Language Dash account, then sends it', async () => {
+    memberNow = false;
+    const lb = await boot();
+    await lb.refreshMembership(true);
+    await lb.signInWithProvider('apple', { link: false });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(calls.find((c) => c[0] === 'fn')).toBeUndefined();
+    memberNow = true;
+    await lb.refreshMembership(true);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calls.find((c) => c[0] === 'fn')).toEqual(['fn', 'ld-pro-checkout', { action: 'apple_code', code: 'code-1234567890' }]);
   });
 
   it('closing the Apple sheet is not an error', async () => {
