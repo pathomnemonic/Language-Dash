@@ -44,7 +44,6 @@ export function normalizeKey(key) {
 
 /** Why a key cannot be used, or '' when it can. */
 export function keyProblem(action, key) {
-  track('keybinding_changed', { action: key ? 'set' : 'cleared', key_action: String(action) });
   var k = normalizeKey(key);
   if (!k) return 'That key cannot be used.';
   if (RESERVED.indexOf(k) >= 0) return 'That key is used by the page itself. Pick another.';
@@ -98,7 +97,14 @@ export function actionForKey(key) {
 }
 
 function save(bindings) {
-  storage.set('keyBindings', bindings);
+  // Only what differs from the defaults is stored, so an action the player never touched keeps following the defaults when they change
+  var delta = {};
+  KEY_ACTIONS.forEach(function (a) {
+    if (!Object.prototype.hasOwnProperty.call(bindings, a.id)) return;
+    var mine = cleanList(bindings[a.id]);
+    if (mine.join('|') !== cleanList(DEFAULT_KEY_BINDINGS[a.id]).join('|')) delta[a.id] = mine;
+  });
+  storage.set('keyBindings', delta);
   if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('ld:keys-changed'));
 }
 
@@ -128,16 +134,19 @@ export function setKey(action, slot, key) {
   mine = slots.filter(Boolean);
   now[action] = mine;
   save(now);
+  track('keybinding_changed', { action: 'set', key_action: String(action) });   // (only a key that was really set is counted, not one that was refused)
   return { ok: true, tookFrom: tookFrom || undefined };
 }
 
 /** Take a key away from an action (leaving it without that key). */
 export function clearKey(action, slot) {
   var now = getKeyBindings();
+  if (!now[action]) return;   // an action that does not exist: nothing to clear
   var slots = [now[action][0] || '', now[action][1] || ''];
   slots[Math.min(Math.max(0, slot | 0), 1)] = '';
   now[action] = slots.filter(Boolean);
   save(now);
+  track('keybinding_changed', { action: 'cleared', key_action: String(action) });
 }
 
 /** Back to the defaults for everything. */
