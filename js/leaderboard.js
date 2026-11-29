@@ -1772,6 +1772,7 @@ var leaderboard = {
    * @param {object} [options]
    * @param {string} [options.mode]
    * @param {number} [options.limit]
+   * @param {string} [options.season] a season key (default: the current season)
    * @returns {Promise<object[]>}
    */
   getFriendScores: function (options) {
