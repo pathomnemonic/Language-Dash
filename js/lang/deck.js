@@ -88,6 +88,9 @@ export function buildDeck(pair, concepts, knownWords, targetWords) {
     for (var j = Math.max(0, c - CANDIDATE_WINDOW); j < Math.min(n, c + CANDIDATE_WINDOW + 1); j++) {
       if (j === c || !targetWords[j] || !targetWords[j][0]) continue;
       if (targetKeys[j] === targetKeys[c] || targetKeys[j] === knownKeys[c]) continue;
+      // a concept that is not a card (dropped: a missing or identical word) is not used for a wrong gate either, and a word that means the
+      // same as the hint in the player's own language would make a second gate arguably right
+      if (!usable[j] || knownKeys[j] === knownKeys[c]) continue;
       var score = 0;
       if (concepts[j][1] === pos) score += 4;
       if (concepts[j][0] === cat) score += 2;
@@ -123,7 +126,7 @@ export function buildDeck(pair, concepts, knownWords, targetWords) {
       bw: [hint],
       ans: ansEntry[0],
       d: [wrong[0][0], wrong[1][0]],
-      tp: '“' + hint + '” is “' + ansEntry[0] + '”' + (ansEntry[1] ? ' (' + ansEntry[1] + ')' : '') + '. Word #' + rank + ' of the 1,000 most common.',
+      tp: '“' + hint + '” is “' + ansEntry[0] + '”' + (ansEntry[1] ? ' (' + ansEntry[1] + ')' : '') + '. ' + (rank <= 1000 ? 'Word #' + rank + ' of the 1,000 most common.' : 'Word #' + rank + ' when the words are ordered by how common they are.'),
       ww: ww,
       ansRoman: ansEntry[1] || '',
       dRoman: [wrong[0][1] || '', wrong[1][1] || ''],

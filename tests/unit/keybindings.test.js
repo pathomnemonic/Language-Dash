@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { storage } from '../../js/storage.js';
 import { getKeyBindings, setKey, clearKey, resetKeyBindings, actionForKey, keyLabel, keyProblem, isDefaultBindings, keysPhrase, DEFAULT_KEY_BINDINGS } from '../../js/keybindings.js';
@@ -61,5 +62,24 @@ describe('key bindings', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' })); // no longer jumps
     expect(jumped).toBe(1);
     off();
+  });
+
+  it('stores only what differs from the defaults, so untouched actions keep following the defaults', () => {
+    setKey('autoPilot', 0, 'e');
+    expect(Object.keys(storage.get('keyBindings'))).toEqual(['autoPilot']);
+    setKey('autoPilot', 0, 'Control');   // back to the default: nothing left to store
+    expect(storage.get('keyBindings')).toEqual({});
+    expect(isDefaultBindings()).toBe(true);
+  });
+
+  it('clearing a key of an action that does not exist does nothing and does not throw', () => {
+    expect(() => clearKey('noSuchAction', 0)).not.toThrow();
+    expect(isDefaultBindings()).toBe(true);
+  });
+
+  it('checking a key (keyProblem) counts nothing: only a key that was really set is counted', () => {
+    const src = fs.readFileSync('js/keybindings.js', 'utf8');
+    const body = src.slice(src.indexOf('export function keyProblem'), src.indexOf('/** What a key is called on a button'));
+    expect(body).not.toMatch(/track\(/);
   });
 });
