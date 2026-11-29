@@ -14,7 +14,7 @@
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, statSync } from 'node:fs';
-import { resolve, dirname, extname, join } from 'node:path';
+import { resolve, dirname, extname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
@@ -53,9 +53,10 @@ if (build || !existsSync(resolve(DIST, 'index.html'))) {
 // 2. a tiny static server for it
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.glb': 'model/gltf-binary', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain', '.wasm': 'application/wasm' };
 const server = createServer((req, res) => {
-  const path = decodeURIComponent((req.url || '/').split('?')[0]);
+  let path = '/';
+  try { path = decodeURIComponent((req.url || '/').split('?')[0]); } catch (e) { /* a malformed address: serve the app */ }
   let file = join(DIST, path === '/' ? 'index.html' : path);
-  if (!file.startsWith(DIST) || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html');
+  if (!(file === DIST || file.startsWith(DIST + sep)) || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html');
   res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
   res.end(readFileSync(file));
 });

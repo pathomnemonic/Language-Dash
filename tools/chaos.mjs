@@ -131,6 +131,7 @@ async function checkInvariants() {
   if (!state) return;
   if (state.problems.length) report('saved data wrong', state.problems.slice(0, 3).join('; '));
   if (!state.screens.length && !state.running) report('nothing on screen', 'no active screen and no run');
+  if (state.overflow) report('page scrolls sideways', 'the page is wider than the window');
   if (state.screens.length > 1) report('two screens at once', state.screens.join(', '));
 }
 

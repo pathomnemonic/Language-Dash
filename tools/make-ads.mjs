@@ -11,7 +11,7 @@
  */
 /* global window */
 import { chromium } from '@playwright/test';
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -111,7 +111,7 @@ export var VIDEOS = [
       [1.4, 3.6, '<div class="big" style="top:1000px">also me:</div><div class="emoji" style="top:1180px">🧠🍟📱</div>'],
       [3.4, 6.2, '<div class="phoneBig"><img src="' + SCREEN('run-b') + '"></div><div class="stamp" style="top:260px">BRAIN ROT FRIENDLY</div>'],
       [5.4, 8.6, '<div class="phoneBig" style="top:560px"><img src="' + SCREEN('run-a') + '"></div><div class="stamp" style="top:220px;background:#7fe6ff">CORRECT 💥 +COINS</div><div class="small" style="top:350px">(it still teaches real words)</div>'],
-      [8.6, 12, '<div class="big" style="top:520px">Rot your brain <b>productively.</b></div><div class="pill2" style="top:1120px">FREE TO START</div><div class="logo2" style="top:1330px">LANGUAGE DASH</div><div class="fine2">Language Dash is a study aid, not affiliated with NBME, FSMB or NBOME.</div>']
+      [8.6, 12, '<div class="big" style="top:520px">Rot your brain <b>productively.</b></div><div class="pill2" style="top:1120px">FREE TO START</div><div class="logo2" style="top:1330px">LANGUAGE DASH</div><div class="fine2">Language Dash is an independent language study aid.</div>']
     ]
   },
   {
@@ -120,7 +120,7 @@ export var VIDEOS = [
       [0, 3, '<div class="big" style="top:300px">It\'s 11:40pm.</div><div class="big" style="top:520px">You meant to do <b>one block.</b></div><div class="feed"><i></i><i></i><i></i><i></i></div>'],
       [3, 5.2, '<div class="big" style="top:420px">Same thumb.</div><div class="timer">0:45:12</div>'],
       [5, 9, '<div class="phoneBig" style="top:520px"><img src="' + SCREEN('run-b') + '"></div><div class="stamp" style="top:240px">DIFFERENT 5 MINUTES</div>'],
-      [9, 12, '<div class="big" style="top:560px">Make the scroll <b>count.</b></div><div class="pill2" style="top:1120px">FREE TO START</div><div class="logo2" style="top:1330px">LANGUAGE DASH</div><div class="fine2">Language Dash is a study aid, not affiliated with NBME, FSMB or NBOME.</div>']
+      [9, 12, '<div class="big" style="top:560px">Make the scroll <b>count.</b></div><div class="pill2" style="top:1120px">FREE TO START</div><div class="logo2" style="top:1330px">LANGUAGE DASH</div><div class="fine2">Language Dash is an independent language study aid.</div>']
     ]
   },
   {
@@ -178,13 +178,15 @@ async function main() {
   }
   if (!onlyStatic) {
     mkdirSync(path.join(ASSETS, 'video'), { recursive: true });
+    mkdirSync(path.join(ASSETS, 'src'), { recursive: true });
     for (var v of VIDEOS) {
       var vfile = path.join(ASSETS, 'src', 'video-' + v.id + '.html');
       writeFileSync(vfile, videoPage(v));
       var vp = await browser.newPage({ viewport: { width: 1080, height: 1920 } });
       await vp.goto('file://' + vfile);
       await vp.waitForTimeout(400);
-      var frames = path.join('/tmp', 'dxads-' + v.id);
+      var frames = path.join('/tmp', 'ldads-' + v.id);
+      rmSync(frames, { recursive: true, force: true }); // (old frames from an earlier, longer run would be picked up by ffmpeg)
       mkdirSync(frames, { recursive: true });
       var fps = 30;
       var n = Math.round(v.secs * fps);

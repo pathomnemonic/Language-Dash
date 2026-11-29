@@ -58,6 +58,7 @@ export function parseBotArgs(argv, env) {
     else if (a === '--modes') { out.modes = String(v).split(',').filter(Boolean); i++; }
     else if (a === '--chrome') { out.chrome = v; i++; }
   }
+  if (!Number.isInteger(out.runs) || out.runs < 1) throw new Error('--runs must be a whole number of at least 1 (got ' + out.runs + ')');
   return out;
 }
 
@@ -240,7 +241,7 @@ function installBot() {
     var c = g.camera.position;
     if (notFinite(c.x) || notFinite(c.y) || notFinite(c.z)) return 'camera position is not finite: ' + [c.x, c.y, c.z];
     // (Study mode has no lives and shows 99)
-    if (g.lives < -1 || (g.lives > 9 && g.mode !== 'study')) return 'lives out of range: ' + g.lives;
+    if (g.lives < 0 || (g.lives > 9 && g.mode !== 'study')) return 'lives out of range: ' + g.lives;
     if (g.multiplier < 1 || g.multiplier > 8) return 'multiplier out of range: ' + g.multiplier;
     if (g.streak < 0) return 'negative streak: ' + g.streak;
     if (g.score < B.lastScore) return 'score went down: ' + B.lastScore + ' -> ' + g.score;

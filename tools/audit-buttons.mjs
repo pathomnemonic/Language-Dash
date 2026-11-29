@@ -96,7 +96,7 @@ async function clickables(page) {
       if (!el.offsetParent && cs.position !== 'fixed') return;
       const screen = el.closest('.screen');
       if (screen && !screen.classList.contains('active')) return;
-      const text = (el.getAttribute('aria-label') || el.textContent || el.value || el.getAttribute('data-screen') || el.id || '').trim().replace(/s+/g, ' ').slice(0, 40);
+      const text = (el.getAttribute('aria-label') || el.textContent || el.value || el.getAttribute('data-screen') || el.id || '').trim().replace(/\s+/g, ' ').slice(0, 40);
       const r = el.getBoundingClientRect();
       const key = (el.id || '') + '|' + text + '|' + Math.round(r.left) + ',' + Math.round(r.top + window.scrollY);
       if (seen.has(key)) return;
@@ -122,6 +122,7 @@ async function signature(page) {
 
 let totalNoEffect = 0;
 let totalErrors = 0;
+let totalFailed = 0; // buttons that could not be clicked or re-found
 for (const [name, open] of Object.entries(SCREENS)) {
   if (only && name !== only) continue;
   const keep = name === 'daily reward';
@@ -143,7 +144,7 @@ for (const [name, open] of Object.entries(SCREENS)) {
       await page.waitForTimeout(600);
       const now = await clickables(page);
       const el = now.find((c) => c.tag === target.tag && c.id === target.id && c.text === target.text) || now[i];
-      if (!el) { console.log('   ? could not find again: ' + target.tag + ' "' + target.text + '"'); continue; }
+      if (!el) { console.log('   ? could not find again: ' + target.tag + ' "' + target.text + '"'); totalFailed++; continue; }
       const before = await signature(page);
       const handle = page.locator('[data-audit="' + el.n + '"]');
       await handle.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {});
@@ -159,11 +160,13 @@ for (const [name, open] of Object.entries(SCREENS)) {
         console.log('   NO EFFECT  ' + label);
       }
     } catch (e) {
+      totalFailed++;
       console.log('   ! ' + target.text + ': ' + e.message.split('\n')[0].slice(0, 100));
     } finally {
       await ctx.close();
     }
   }
 }
-console.log('\nDone. ' + totalNoEffect + ' with no visible effect, ' + totalErrors + ' with errors.');
+console.log('\nDone. ' + totalNoEffect + ' with no visible effect, ' + totalErrors + ' with errors, ' + totalFailed + ' that could not be clicked.');
 await browser.close();
+if (totalErrors > 0 || totalFailed > 0) process.exitCode = 1; // (no visible effect is only reported: some controls are meant to do nothing on their own)

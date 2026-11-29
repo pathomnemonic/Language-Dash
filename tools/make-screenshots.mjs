@@ -252,7 +252,7 @@ const SIZES = TABLET ? [
 ];
 for (const size of SIZES) {
   fs.mkdirSync(size.dir, { recursive: true });
-  for (const old of fs.readdirSync(size.dir)) if (old.endsWith('.png')) fs.unlinkSync(size.dir + '/' + old);
+  for (const old of fs.readdirSync(size.dir)) if (/^\d\d-.+\.png$/.test(old)) fs.unlinkSync(size.dir + '/' + old);
   const { W, H, CAP, PAD } = size;
   let n = 1;
   for (const f of frames) {

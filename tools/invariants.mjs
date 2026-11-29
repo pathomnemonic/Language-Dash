@@ -93,6 +93,7 @@ for (let n = 0; n < RUNS; n++) {
       const bad = [];
       const right = now.correct > snap.correct;
       if (!Number.isInteger(now.lives) || now.lives < 0) bad.push('lives ' + now.lives);
+      if (typeof now.maxLives === 'number' && now.lives > now.maxLives + 1) bad.push(`lives ${now.lives} above the mode's ${now.maxLives} (+1 for a heart)`);
       if (now.score < snap.score) bad.push(`score fell ${snap.score} -> ${now.score}`);
       if (now.correct + now.wrong !== now.answers) bad.push(`correct ${now.correct} + wrong ${now.wrong} != answers ${now.answers}`);
       if (right && now.streak !== snap.streak + 1) bad.push(`streak after a hit ${snap.streak} -> ${now.streak}`);

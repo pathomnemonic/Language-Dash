@@ -43,8 +43,11 @@ const jobs = [
 ];
 mkdirSync('public/models/heroes', { recursive: true });
 mkdirSync('public/models/hush', { recursive: true });
+let failed = 0;
 for (const [src, dest, extra = []] of jobs) {
   const r = spawnSync('node', ['tools/build-model.mjs', src, 'public/models/' + dest, ...extra], { stdio: ['ignore', 'pipe', 'inherit'] });
   const out = String(r.stdout).split('\n').filter((l) => l.includes(' KB')).join('');
   console.log(r.status === 0 ? out : 'FAILED ' + dest);
+  if (r.status !== 0) failed++;
 }
+if (failed) { console.error(failed + ' model(s) failed'); process.exit(1); }

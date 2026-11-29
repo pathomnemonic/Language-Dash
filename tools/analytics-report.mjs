@@ -31,8 +31,7 @@ export function parseViews(sql) {
 
 function cell(v) {
   if (v === null || v === undefined) return '';
-  if (typeof v === 'object') return JSON.stringify(v);
-  return String(v).replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  return (typeof v === 'object' ? JSON.stringify(v) : String(v)).replace(/\|/g, '\\|').replace(/\n/g, ' ');
 }
 
 /** Rows (objects) as a markdown table. */
@@ -77,9 +76,9 @@ async function main() {
     console.log('### ' + v.name.replace(/^analytics_v_/, '') + (v.about ? '\n\n' + v.about : '') + '\n');
     try {
       var res = await fetch(url + '/rest/v1/' + v.name + '?limit=' + limit, { headers: { apikey: key, Authorization: 'Bearer ' + key, 'Accept-Profile': 'language_dash' } });
-      if (!res.ok) { console.log('_error ' + res.status + ': ' + (await res.text()).slice(0, 200) + '_\n'); continue; }
+      if (!res.ok) { console.log('_error ' + res.status + ': ' + (await res.text()).slice(0, 200) + '_\n'); process.exitCode = 1; continue; }
       console.log(toMarkdownTable(await res.json()));
-    } catch (e) { console.log('_could not fetch: ' + e.message + '_\n'); }
+    } catch (e) { console.log('_could not fetch: ' + e.message + '_\n'); process.exitCode = 1; }
   }
 }
 
