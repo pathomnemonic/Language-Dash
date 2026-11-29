@@ -1,7 +1,7 @@
 /* global localStorage, sessionStorage, document, window */
 // tools/make-app-screens.mjs — plain (uncaptioned) screenshots of the real app, used by the ads and the landing page.
 //
-//   npm run build && npx vite preview --port 4190 &   (then)
+//   npm run build:test && npx vite preview --port 4190 &   (then)
 //   SOFTWARE_GL=1 CHROME_PATH=/path/to/chromium node tools/make-app-screens.mjs [http://localhost:4190]
 //
 // Writes docs/marketing/assets/screens/{home,quests,stats,locker,run-a,run-b}.png (390x844 at 2x) and the smaller

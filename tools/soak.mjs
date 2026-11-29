@@ -3,7 +3,7 @@
  * soak.mjs — a bot that plays the game for a long time with random inputs, to catch crashes and memory growth
  * that short tests never see.
  *
- *   npm run build && npx vite preview --port 4173 &
+ *   npm run build:test && npx vite preview --port 4173 &
  *   node tools/soak.mjs --minutes 30
  *
  * Options (or environment variables):

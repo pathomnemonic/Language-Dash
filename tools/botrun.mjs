@@ -2,7 +2,7 @@
 /**
  * botrun.mjs — a fast-forward play bot: hundreds or thousands of runs of random play.
  *
- *   npm run build && npx vite preview --port 4173 &
+ *   npm run build:test && npx vite preview --port 4173 &
  *   node tools/botrun.mjs --runs 300 --seed 1
  *
  * soak.mjs plays in real time, so it manages a few runs an hour. This bot takes over the game clock once a run has

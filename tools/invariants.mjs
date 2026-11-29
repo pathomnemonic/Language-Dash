@@ -2,7 +2,7 @@
 /**
  * invariants.mjs — drives the real engine through hundreds of questions and checks its books after every one.
  *
- *   npm run build && npx vite preview --port 4173 &
+ *   npm run build:test && npx vite preview --port 4173 &
  *   node tools/invariants.mjs --runs 12 --seed 4
  *
  * Each run answers questions at random (right or wrong, with random streaks) in a random mode, resolving each

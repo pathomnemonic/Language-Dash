@@ -58,7 +58,7 @@ export function slide3For(h, lookups, plan) {
       rankPhrase: c.rankPhrase,
       storage: { 'langdash.pair.v1': { known: c.known, target: c.target } },
       steps: [
-        'serve the built app (npm run build && npx vite preview --port 4173)',
+        'serve the built app (npm run build:test && npx vite preview --port 4173)',
         'open /?debug=1 with the storage above set, set the map and runner above, start a run, wait for the first gate',
         'seed this card and lane: __game.seededCardOrder=[cardId]; __game._seededCardIndex=0; __game._clearGates(); (Math.random fixed to the lane) __game._spawnEncounter()',
         'screenshot the page once the three gates are on the track'

@@ -2,7 +2,7 @@
 /**
  * chaos.mjs — a monkey that tries to break the game.
  *
- *   npm run build && npx vite preview --port 4173 &
+ *   npm run build:test && npx vite preview --port 4173 &
  *   node tools/chaos.mjs --minutes 10 --seed 7
  *
  * Unlike soak.mjs (which plays), this does the things players do by accident or on purpose: taps random controls,

@@ -3,7 +3,7 @@
  * matrix.mjs — plays runs across random combinations of everything the player can choose, with the game's
  * events forced on top, and checks the game stays sane.
  *
- *   npm run build && npx vite preview --port 4173 &
+ *   npm run build:test && npx vite preview --port 4173 &
  *   node tools/matrix.mjs --runs 40 --seed 3
  *
  * Each run picks a way to play (endless, study, weakness, daily is skipped once done), a map, a runner skin, a

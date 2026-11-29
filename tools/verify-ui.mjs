@@ -1,7 +1,7 @@
 /* global localStorage, window, document, innerWidth, innerHeight */
 // tools/verify-ui.mjs — plays through the parts of the UI that have broken before and checks each one.
 //
-//   npm run build && npx vite preview --port 4190 &   (then)
+//   npm run build:test && npx vite preview --port 4190 &   (then)
 //   node tools/verify-ui.mjs [http://localhost:4190]
 //
 // Prints PASS / FAIL per check and exits with 1 if anything failed.

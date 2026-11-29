@@ -4,7 +4,7 @@
  * storage that refuses to save, a slow phone, no network, two tabs at once, hostile links, huge text,
  * and a day with a different language, time zone or motion setting.
  *
- *   npm run build && npx vite preview --port 4173 &
+ *   npm run build:test && npx vite preview --port 4173 &
  *   node tools/beta2.mjs
  *
  * Each scenario prints PASS/FAIL and a note. Exit code 1 if any failed.

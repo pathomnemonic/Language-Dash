@@ -3,7 +3,7 @@
  * beta.mjs — an army of beta testers for the application itself (not the runner): every screen and pop-up, at
  * many screen sizes and orientations, checked for the things real people hit.
  *
- *   npm run build && npx vite preview --port 4173 &
+ *   npm run build:test && npx vite preview --port 4173 &
  *   node tools/beta.mjs [--out beta-report.json]
  *
  * For every screen and sheet at every viewport it reports:

@@ -305,7 +305,7 @@ var leaderboard = {
     return loadSupabaseLib().then(function () {
       if (_client) return; // Already initialized
 
-      _client = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { db: { schema: DB_SCHEMA }, auth: { storageKey: 'langdash-auth' } }); // (its own schema in the shared project; its own session key, never shared with another app on this host)
+      _client = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { db: { schema: DB_SCHEMA }, auth: { storageKey: 'langdash-auth', flowType: 'pkce' } }); // (its own schema in the shared project; its own session key, never shared with another app on this host)
       var plainRpc = _client.rpc;
       if (typeof plainRpc === 'function') _client.rpc = function () { return watchMembership(plainRpc.apply(_client, arguments)); };
 
@@ -607,9 +607,10 @@ var leaderboard = {
   handleAuthLink: function (url) {
     var link = parseAuthLink(url);
     if (!_client || !link) return Promise.resolve({ success: false, type: '', error: 'Not an account link' });
-    var request = link.code
-      ? _client.auth.exchangeCodeForSession(link.code)
-      : _client.auth.setSession({ access_token: link.accessToken, refresh_token: link.refreshToken });
+    // Only a code is accepted: it can be exchanged only by the device that asked for the link (PKCE). A link carrying ready-made
+    // tokens could sign someone in to an account chosen by whoever made the link, so it is refused.
+    if (!link.code) return Promise.resolve({ success: false, type: link.type, error: 'This link is out of date. Please ask for a new one from this device.' });
+    var request = _client.auth.exchangeCodeForSession(link.code);
     return request.then(function (res) {
       if (res.error || !res.data || !res.data.session) {
         return { success: false, type: link.type, error: friendlyAuthError(res.error) };

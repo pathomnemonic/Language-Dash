@@ -90,6 +90,8 @@ import { planFeedback } from './lang/pacingplan.js';
 
 // A build with no backend (VITE_NO_BACKEND=1) has no Versus, Friends or leaderboards: CSS hides their buttons.
 if (!FEATURES.backend) document.documentElement.classList.add('no-backend');
+
+var DEBUG_HOOKS = !!(import.meta.env && (import.meta.env.DEV || import.meta.env.MODE === 'e2e'));
 import { isRankedActive, isSearching, startRankedSearch, cancelRanked, finishRankedMatch, mountLeagueCard, mountTopPlayers, refreshHomeBadge } from './rankedui.js';
 
 // ===== Lazy-loaded module references =====
@@ -1374,8 +1376,9 @@ function init() {
   }).catch(function (e) {
     reportError(e, { system: 'cards', operation: 'load', recoverable: true });
   });
-  // ?debug=1 exposes the engine on window.__game for measuring performance
-  if (/[?&]debug=1(&|$)/.test(window.location.search)) {
+  // ?debug=1 exposes the engine on window.__game for measuring performance and for the browser tests. Only in a build made
+  // made with `vite build --mode e2e` (npm run build:test, and the CI build); the shipped builds do not have it.
+  if (DEBUG_HOOKS && /[?&]debug=1(&|$)/.test(window.location.search)) {
     window.__game = game;
     window.__ui = ui;
     window.__useRankedTestClient = useRankedTestClient;

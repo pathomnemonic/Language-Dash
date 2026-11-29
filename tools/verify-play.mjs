@@ -1,7 +1,7 @@
 /* global localStorage, window, document */
 // tools/verify-play.mjs — plays every single-player mode with a simple bot and watches for trouble.
 //
-//   npm run build && npx vite preview --port 4190 &   (then)
+//   npm run build:test && npx vite preview --port 4190 &   (then)
 //   node tools/verify-play.mjs [http://localhost:4190] [seconds per mode]
 //
 // The bot steers into the right lane most of the time (and the wrong one now and then), jumps and

@@ -1,7 +1,7 @@
 /* global localStorage, window */
 // tools/verify-flows.mjs — checks that the big features WORK end to end, not just that their buttons respond.
 //
-//   npm run build && npx vite preview --port 4190 &   (then)
+//   npm run build:test && npx vite preview --port 4190 &   (then)
 //   node tools/verify-flows.mjs [http://localhost:4190]
 //
 // Exam simulator (answer, finish, report), Challenge (run starts, ends, result), the study picker for

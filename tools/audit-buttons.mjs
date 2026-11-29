@@ -1,7 +1,7 @@
 /* global localStorage, document, window, getComputedStyle */
 // tools/audit-buttons.mjs — clicks every button on every screen and reports the ones that do nothing.
 //
-//   npm run build && npx vite preview --port 4190 &   (then)
+//   npm run build:test && npx vite preview --port 4190 &   (then)
 //   node tools/audit-buttons.mjs [http://localhost:4190] [screenName]
 //
 // For each screen it opens the screen fresh, finds every clickable thing, clicks them one at a time

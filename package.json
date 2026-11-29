@@ -8,6 +8,7 @@
     "soak": "node tools/soak.mjs",
     "dev": "vite",
     "build": "vite build",
+    "build:test": "vite build --mode e2e",
     "preview": "vite preview",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.checked.json",

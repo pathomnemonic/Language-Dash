@@ -1,7 +1,7 @@
 /* global localStorage, sessionStorage, document, window */
 // tools/make-screenshots.mjs — captioned portrait store screenshots.
 //
-//   npm run build && npx vite preview --port 4190 &   (then)
+//   npm run build:test && npx vite preview --port 4190 &   (then)
 //   node tools/make-screenshots.mjs [http://localhost:4190]
 //
 // Writes assets/store/screenshots/NN-name.png (1080x1920), plus the phone App Store sets.

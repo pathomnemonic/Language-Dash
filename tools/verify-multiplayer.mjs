@@ -3,7 +3,7 @@
 // Opens two separate browsers, hosts a room in one, joins it from the other, and
 // prints what each lobby shows. Needs internet (PeerJS public signaling server).
 //
-//   npm run build && npx vite preview --port 4190 &   (then)
+//   npm run build:test && npx vite preview --port 4190 &   (then)
 //   node tools/verify-multiplayer.mjs [http://localhost:4190]
 
 import { chromium } from '@playwright/test';

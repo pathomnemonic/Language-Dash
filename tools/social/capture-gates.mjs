@@ -3,7 +3,7 @@
 //
 //   node tools/social/capture-gates.mjs <slide3.json> [--url http://localhost:4173] [--out <dir>]
 //
-// Serve the built app first (npm run build && npx vite preview --port 4173). For each item in the slide-3 file it opens the
+// Serve the built app first (npm run build:test && npx vite preview --port 4173). For each item in the slide-3 file it opens the
 // app on that language pair, starts a run, puts that exact card on the track with the correct gate in the stated lane (using
 // the debug hook the e2e tests use), waits for the three gates, CHECKS that the screen shows the expected hint and gates, and
 // screenshots it. If the screen does not match the deck's own gates it stops with an error rather than saving a wrong picture.

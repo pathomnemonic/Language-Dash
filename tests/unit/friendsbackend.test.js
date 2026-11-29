@@ -175,3 +175,12 @@ describe('payment redirects', () => {
     expect(isPaymentUrl('javascript:alert(1)')).toBe(false);
   });
 });
+
+describe('email links', () => {
+  it('refuses a link that carries tokens instead of a code', async () => {
+    const lb = await boot();
+    const res = await lb.handleAuthLink('com.pathomnemonic.languagedash://auth#access_token=a.b&refresh_token=r&type=recovery');
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/out of date/);
+  });
+});

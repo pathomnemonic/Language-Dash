@@ -2,7 +2,7 @@
 /**
  * savefuzz.mjs — starts the whole app on damaged saves.
  *
- *   npm run build && npx vite preview --port 4173 &
+ *   npm run build:test && npx vite preview --port 4173 &
  *   node tools/savefuzz.mjs --count 100 --seed 3
  *
  * tests/unit/savetorture.test.js throws damaged saves at the storage code. This does it to the real app in a browser:

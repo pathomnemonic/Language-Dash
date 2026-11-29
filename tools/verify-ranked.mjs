@@ -5,7 +5,7 @@
 // real database/schema.sql running in PGlite inside this script, so the matchmaking,
 // trophy and league rules are the real ones. Not covered: the live Supabase service.
 //
-//   npm run build && npx vite preview --port 4190 &   (then)
+//   npm run build:test && npx vite preview --port 4190 &   (then)
 //   node tools/verify-ranked.mjs [http://localhost:4190]
 
 import { chromium } from '@playwright/test';

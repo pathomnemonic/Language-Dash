@@ -130,7 +130,8 @@ jobs:
           key: nm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Build
-        run: npm run build
+        # (build:test is the same build in mode e2e, which adds the ?debug=1 hooks the browser tests use; deploy.yml and android.yml do not have them)
+        run: npm run build:test
         env:
           # (the browser tests exercise buying a Locker item; the shipped builds in deploy.yml and android.yml leave it off)
           VITE_FEATURE_LOCKER_ITEMS: '1'
