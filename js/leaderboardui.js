@@ -62,7 +62,7 @@ function render() {
   var status = lb().getStatus();
 
   if (!status.configured) {
-    _root.appendChild(note('The leaderboard is not set up yet. Add your Supabase URL and anon key (see README → Leaderboard Setup) to enable it.'));
+    _root.appendChild(note('The leaderboard is not available right now. Please try again later.'));
     return;
   }
   if (!status.authenticated && !isOnline()) {
@@ -467,7 +467,7 @@ function renderGroups(body) {
         board.appendChild(playerRow({
           rank: i + 1, userId: s.user_id, name: s.player_name,
           sub: s.accuracy + '% accuracy \u00B7 best streak ' + s.best_streak,
-          value: Number(s.score).toLocaleString(), isFriend: true
+          value: Number(s.score).toLocaleString(), isFriend: false
         }));
       });
     });

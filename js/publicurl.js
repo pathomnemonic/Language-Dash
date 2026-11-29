@@ -10,10 +10,10 @@ export var DEFAULT_PUBLIC_URL = 'https://pathomnemonic.github.io/Language-Dash/'
 
 /** Is this host somewhere a friend cannot reach (this device, a home network, or a file)? */
 export function isPrivateHost(hostname) {
-  var h = String(hostname || '').toLowerCase();
+  var h = String(hostname || '').toLowerCase().replace(/\.+$/, '');
   if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local')) return true;
   if (/^127\./.test(h) || h === '[::1]' || h === '::1' || h === '0.0.0.0') return true;
-  if (/^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+  if (/^10\./.test(h) || /^169\.254\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
   return false;
 }
 
