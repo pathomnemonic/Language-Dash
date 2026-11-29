@@ -139,6 +139,8 @@ await scenario('200% text size and 320px width: Home still shows Play and the th
   await page.waitForTimeout(500);
   const info = await page.evaluate(() => ['.btn-play', '#multiplayerBtn', '#homeFlashcardsBtn', '#homeChallengeBtn'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.width > 0 && r.right <= window.innerWidth + 1; }));
   if (info.includes(false)) throw new Error('a main button is off screen at big text: ' + JSON.stringify(info));
+  const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (sideways > 4) throw new Error('the page scrolls sideways at big text by ' + sideways + 'px');
 });
 
 await scenario('Arabic locale, Tokyo time zone, reduced motion: nothing throws', async (page) => {

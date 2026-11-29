@@ -112,9 +112,11 @@ async function clickables(page) {
 async function signature(page) {
   return page.evaluate(() => {
     const active = [...document.querySelectorAll('.screen.active, .active[role="dialog"], [role="dialog"].active, #dailyReward, #rankedResult')].map((e) => e.id || e.className).join(',');
-    const html = document.body.innerHTML.replace(/style="[^"]*"/g, '').length;
+    // a hash, not a length: a change that keeps the same length (a number 9 -> 8) still counts
+    const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) | 0; return h + ':' + s.length; };
+    const html = hash(document.body.innerHTML.replace(/style="[^"]*"/g, ''));
     let ls = 0;
-    try { ls = (localStorage.getItem('langdash_save_v1') || '').length; } catch { /* ignore */ }
+    try { ls = hash(localStorage.getItem('langdash_save_v1') || ''); } catch { /* ignore */ }
     const playing = window.__game ? window.__game._state : '';
     return JSON.stringify({ active, html, ls, playing, theme: document.documentElement.getAttribute('data-world') });
   });

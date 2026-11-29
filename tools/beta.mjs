@@ -76,7 +76,7 @@ const audit = () => page.evaluate(() => {
     const top = document.elementFromPoint(cx, cy);
     if (top && top !== el && !el.contains(top) && !top.contains(el)) out.push({ kind: 'covered', el: label(el), by: label(top) });
     if (r.left < -1 || r.right > vw + 1) out.push({ kind: 'offscreen', el: label(el), at: Math.round(r.left) + '..' + Math.round(r.right) });
-    const named = (el.textContent || '').trim() || el.getAttribute('aria-label') || el.getAttribute('title') || (el.labels && el.labels.length) || el.getAttribute('placeholder') || el.getAttribute('aria-labelledby');
+    const named = (el.textContent || '').trim() || el.getAttribute('aria-label') || el.getAttribute('title') || (el.labels && el.labels.length) || el.getAttribute('placeholder') || ((el.getAttribute('aria-labelledby') || '').split(/\s+/).some((id) => { const t = id && document.getElementById(id); return !!(t && (t.textContent || '').trim()); }));
     if (!named) out.push({ kind: 'unlabeled', el: label(el) });
     if ((r.width < 44 || r.height < 44) && el.tagName !== 'INPUT' && !(el.type === 'checkbox' || el.type === 'radio')) out.push({ kind: 'tiny', el: label(el), size: Math.round(r.width) + 'x' + Math.round(r.height) });
   });
