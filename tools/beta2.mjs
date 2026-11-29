@@ -13,7 +13,8 @@
 /* global window, document, localStorage, Storage */
 const URL = process.env.URL || 'http://localhost:4173';
 const CHROME = process.env.CHROME_PATH || '/opt/pw-browsers/chromium';
-const NOISE = /WebSocket|peerjs|GPU stall|swiftshader|WebGL: INVALID|GroupMarkerNotSet|Failed to load resource|net::ERR|\[vite\]|status of (404|401|403|400)|KHR_parallel|offline|Language Dash|auto-fix/i;
+const NOISE = /WebSocket|peerjs|GPU stall|swiftshader|WebGL: INVALID|GroupMarkerNotSet|Failed to load resource|net::ERR|\[vite\]|status of (404|401|403|400)|KHR_parallel/i;
+const OFFLINE_NOISE = /offline|Failed to fetch|net::ERR_INTERNET_DISCONNECTED/i; // (only the scenario that goes offline on purpose may see these)
 const pw = await import('@playwright/test');
 const browser = await pw.chromium.launch({ executablePath: CHROME, args: ['--use-gl=swiftshader', '--ignore-gpu-blocklist', '--no-sandbox'] });
 const results = [];
@@ -23,11 +24,12 @@ async function scenario(name, fn, ctxOpts = {}) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error' && !NOISE.test(m.text())) errors.push('console: ' + m.text().slice(0, 160)); });
+  page.on('console', (m) => { if (m.type() === 'error' && !NOISE.test(m.text()) && !(/offline/i.test(name) && OFFLINE_NOISE.test(m.text()))) errors.push('console: ' + m.text().slice(0, 160)); });
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
   let note = '';
   let ok = true;
   try { note = (await fn(page, context, errors)) || ''; } catch (e) { ok = false; note = String(e.message).split('\n')[0].slice(0, 220); }
+  if (ok && /^NOTE/.test(note)) ok = false; // a change that was lost in one tab is a failure, not a remark
   if (ok && errors.length) { ok = false; note = (note + ' ' + errors.slice(0, 2).join(' | ')).trim(); }
   results.push({ name, ok, note });
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (note ? '  — ' + note : ''));
@@ -39,8 +41,9 @@ async function up(page, path = '/?debug=1') {
   await page.waitForFunction(() => window.__ui, null, { timeout: 30000 });
 }
 async function homeVisible(page) {
-  await page.waitForFunction(() => { const h = document.getElementById('screenHome'); return h && h.classList.contains('active'); }, null, { timeout: 15000 }).catch(() => {});
-  return page.evaluate(() => !!document.querySelector('.btn-play') && document.querySelector('.btn-play').getBoundingClientRect().width > 0);
+  const active = await page.waitForFunction(() => { const h = document.getElementById('screenHome'); return h && h.classList.contains('active'); }, null, { timeout: 15000 }).then(() => true, () => false);
+  if (!active) return false; // Home never became the active screen
+  return page.evaluate(() => { const b = document.querySelector('.btn-play'); return !!b && b.getBoundingClientRect().width > 0; });
 }
 async function pastTutorial(page) {
   for (let i = 0; i < 6; i++) {
@@ -166,8 +169,8 @@ await scenario('the window is made tiny, huge, then tiny again while a sheet is 
 await scenario('a corrupt save, an empty save, an old-version save and a gigantic save all load', async (page) => {
   await up(page);
   const blobs = ['{', '', '{"v":0}', '[]', JSON.stringify({ progression: { coins: 'lots', equipped: null }, settings: 5 }), JSON.stringify({ junk: 'x'.repeat(2_000_000) })];
-  const key = await page.evaluate(() => { const ks = Object.keys(localStorage).filter((k) => /dx|dash|buzz/i.test(k)); return ks[0] || null; });
-  if (!key) return 'skipped: no save key found';
+  const key = await page.evaluate(() => { const ks = Object.keys(localStorage).filter((k) => /^langdash_save_v1(@|$)/.test(k) && !/_lastgood$/.test(k)); return ks[0] || null; });
+  if (!key) throw new Error('no save key found: the scenario cannot run');
   for (const blob of blobs) {
     await page.evaluate(([k, v]) => { try { localStorage.setItem(k, v); } catch { /* too big */ } }, [key, blob]);
     await page.reload();

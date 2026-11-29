@@ -47,6 +47,8 @@ if (!keepList) {
     if (found) keep.add(found.clip);
   }
 }
+const missingKeep = keepList ? keepList.filter((k) => names.indexOf(k) < 0) : [];
+if (missingKeep.length) { console.error('--keep names not in ' + src + ': ' + missingKeep.join(', ') + ' (it has: ' + names.join(', ') + ')'); process.exit(1); }
 let dropped = 0;
 for (const anim of root.listAnimations()) if (!keep.has(anim.getName())) { anim.dispose(); dropped++; }
 
@@ -59,4 +61,4 @@ for (const accessor of root.listAccessors()) {
   if (accessor.listParents().every((p) => p.propertyType === 'Root' || p.propertyType === 'Buffer')) accessor.dispose();
 }
 await io.write(dest, doc);
-console.log(`${dest}: ${Math.round(statSync(dest).size / 1024)} KB, clips [${[...keep].join(', ')}], dropped ${dropped}`);
+console.log(`${dest}: ${Math.round(statSync(dest).size / 1024)} KB, clips [${root.listAnimations().map((x) => x.getName()).join(', ')}], dropped ${dropped}`);

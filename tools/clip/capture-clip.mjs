@@ -54,7 +54,7 @@ if (build || !existsSync(resolve(DIST, 'index.html'))) {
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.glb': 'model/gltf-binary', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain', '.wasm': 'application/wasm' };
 const server = createServer((req, res) => {
   let path = '/';
-  try { path = decodeURIComponent((req.url || '/').split('?')[0]); } catch (e) { /* a malformed address: serve the app */ }
+  try { path = decodeURIComponent((req.url || '/').split('?')[0]); } catch { /* a malformed address: serve the app */ }
   let file = join(DIST, path === '/' ? 'index.html' : path);
   if (!(file === DIST || file.startsWith(DIST + sep)) || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html');
   res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
@@ -64,11 +64,12 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = 'http://127.0.0.1:' + server.address().port;
 
 // 3. the browser
+rmSync(resolve(out, 'frames'), { recursive: true, force: true }); // (frames left by an earlier, longer clip would be encoded too)
 mkdirSync(resolve(out, 'frames'), { recursive: true });
 const { chromium } = await import('playwright');
 const opts = process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM, args: ['--no-sandbox'] } : {};
 const browser = await chromium.launch(opts);
-const report = { query, frames, fps: FPS, scale, build: 'VITE_FEATURE_CAPTURE=1', events: [], duplicateFrames: 0, longestRunOfIdenticalFrames: 0 };
+const report = { query, frames, fps: FPS, scale, build: 'VITE_FEATURE_CAPTURE=1', events: [], pageErrors: 0, duplicateFrames: 0, longestRunOfIdenticalFrames: 0 };
 try {
   const ctx = await browser.newContext({ viewport: { width: 540, height: 960 }, deviceScaleFactor: scale, bypassCSP: true, serviceWorkers: 'block' });
   const pair = (params.get('pair') || 'en-es').split('-');
@@ -76,7 +77,7 @@ try {
     try { globalThis.localStorage.setItem('langdash.pair.v1', JSON.stringify({ known: p[0], target: p[1] })); globalThis.localStorage.setItem('ld_lessons_off', '1'); globalThis.localStorage.setItem('ld_levels', JSON.stringify({ [p[0] + '-' + p[1]]: { level: 'beginner', frontier: 80, source: 'beginner', at: 0 } })); } catch { /* storage blocked */ }
   }, pair);
   const page = await ctx.newPage();
-  page.on('pageerror', (e) => console.error('page error: ' + e.message));
+  page.on('pageerror', (e) => { report.pageErrors++; console.error('page error: ' + e.message); });
   await page.goto(base + '/?clip=1&' + query);
   // wait (in real time) until the capture page says it is ready; the page may reload once to apply the pair
   const t0 = Date.now();
@@ -99,7 +100,7 @@ try {
     const png = await page.screenshot({ type: 'png' });
     writeFileSync(resolve(out, 'frames', 'frame_' + String(i + 1).padStart(5, '0') + '.png'), png);
     const h = createHash('md5').update(png).digest('hex');
-    if (h === prev) { report.duplicateFrames++; run++; report.longestRunOfIdenticalFrames = Math.max(report.longestRunOfIdenticalFrames, run); } else run = 0;
+    if (h === prev) { report.duplicateFrames++; run = (run || 1) + 1; report.longestRunOfIdenticalFrames = Math.max(report.longestRunOfIdenticalFrames, run); } else run = 1; // (a run counts the frames in it, not the neighbours)
     prev = h;
     if (i % 30 === 0) console.log('frame ' + (i + 1) + '/' + frames + '  t=' + (st.t || 0).toFixed(2) + 's  state=' + st.state + '  lane=' + st.lane);
   }
@@ -115,7 +116,7 @@ execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', mp4, '-vf', 'select=eq
 // 6. verify what was made
 const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,pix_fmt,width,height,r_frame_rate,avg_frame_rate,nb_read_frames,duration', '-of', 'json', mp4]).toString()).streams[0];
 report.video = probe;
-const ok = probe.codec_name === 'h264' && probe.pix_fmt === 'yuv420p' && probe.r_frame_rate === FPS + '/1' && Number(probe.nb_read_frames) === frames;
+const ok = probe.codec_name === 'h264' && probe.pix_fmt === 'yuv420p' && probe.r_frame_rate === FPS + '/1' && Number(probe.nb_read_frames) === frames && report.pageErrors === 0;
 report.verified = ok;
 writeFileSync(resolve(out, 'report.json'), JSON.stringify(report, null, 2));
 if (!keepFrames) rmSync(resolve(out, 'frames'), { recursive: true, force: true });

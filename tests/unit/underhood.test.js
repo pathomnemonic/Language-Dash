@@ -22,7 +22,10 @@ describe('low battery', () => {
     expect(isLowBattery()).toBe(true);
     battery.charging = true; listeners.chargingchange();
     expect(isLowBattery()).toBe(false);
-    expect(await watchBattery({})).toBe(false); // not supported: nothing changes
+    battery.charging = false; listeners.chargingchange();
+    expect(isLowBattery()).toBe(true);
+    expect(await watchBattery({})).toBe(false); // not supported: reports false and leaves the state it had
+    expect(isLowBattery()).toBe(true);
   });
 
   it('steps Auto graphics down a tier, but never overrides a level picked by hand', () => {
