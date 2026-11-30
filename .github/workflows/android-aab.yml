@@ -23,7 +23,7 @@ jobs:
           java-version: 21
       - name: Build the web game
         env:
-          VITE_SUPABASE_URL: https://reflaqmcwynrxclunkck.supabase.co
+          VITE_SUPABASE_URL: https://replaqmcwynrxclunkck.supabase.co
           VITE_SUPABASE_ANON_KEY: sb_publishable_3k9K-AWsR3mARofiKqx0Ig_4TwvvbU-
           VITE_SUPPORT_EMAIL: patho.mnemonic1@gmail.com
           VITE_APPSTORE_ID: "6839357219"
