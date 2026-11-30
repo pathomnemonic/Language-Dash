@@ -9,6 +9,10 @@ import { isNative } from './native.js';
 import { openExternal } from './platform.js';
 import { track } from './analytics/index.js';
 import { variant } from './analytics/index.js';
+import { shareLink } from './analytics/index.js';
+import { shareText } from './platform.js';
+import { appPublicUrl } from './publicurl.js';
+import { fetchMyReferral, claimReferral } from './referral.js';
 import { getIap } from './iap.js';
 import { proLive, isPro, checkGate, proStatus, proPlans, buyPlan, restorePro, redeemCode, refreshPro, proWebUrl, webCheckoutEnabled, webPlans, webBuy, webManage, hasAccount, canCancel, cancelSubscription, trialAvailable, subscriptionState, proGiftState, PRO_FEATURES, libraryUnlocked } from './pro.js';
 import { libraryCounts } from './cardhub.js';
@@ -338,6 +342,69 @@ export function renderRedeemRow(container) {
   });
   row.appendChild(input); row.appendChild(go);
   body.appendChild(row); body.appendChild(msg);
+
+  // Referrals, under the redeem code: the player's own code with a share button, how it is doing, and a place
+  // to enter a friend's code. Filled in from the server (js/referral.js); a guest, or no answer, hides it again.
+  var refBox = createElement('div', { attributes: { 'data-setting': 'referral' } });
+  refBox.style.cssText = 'margin-top:14px;border-top:1px solid var(--line);padding-top:10px';
+  refBox.appendChild(createElement('p', { className: 'setting-sublabel', text: 'Invite a friend: when they join through your link, you both get a month of Pro free.' }));
+  var refLine = createElement('div');
+  refLine.style.cssText = 'display:flex;gap:6px;margin-top:6px;align-items:center';
+  var codeEl = createElement('code', { attributes: { id: 'referralCode' } });
+  codeEl.style.cssText = 'flex:1;padding:8px;border-radius:8px;background:var(--field);color:var(--ink);border:2px solid var(--line);text-align:center;letter-spacing:2px';
+  setText(codeEl, '…');
+  var shareBtn = createElement('button', { className: 'btn btn-outline btn-sm', text: 'Share', attributes: { type: 'button', id: 'referralShareBtn' } });
+  shareBtn.disabled = true;
+  refLine.appendChild(codeEl); refLine.appendChild(shareBtn);
+  refBox.appendChild(refLine);
+  var joinedEl = createElement('div', { className: 'setting-sublabel', attributes: { role: 'status' } });
+  refBox.appendChild(joinedEl);
+  var claimRow = createElement('div');
+  claimRow.style.cssText = 'display:flex;gap:6px;margin-top:6px';
+  var refInput = createElement('input', { attributes: { type: 'text', placeholder: "A friend's code", 'aria-label': 'Referral code', maxlength: '32', autocapitalize: 'characters', autocomplete: 'off', id: 'referralInput' } });
+  refInput.style.cssText = 'flex:1;padding:8px;border-radius:8px;background:var(--field);color:var(--ink);border:2px solid var(--line)';
+  var claimBtn = createElement('button', { className: 'btn btn-outline btn-sm', text: 'Claim', attributes: { type: 'button', id: 'referralClaimBtn' } });
+  var refMsg = createElement('div', { className: 'setting-sublabel', attributes: { role: 'status' } });
+  claimBtn.addEventListener('click', function () {
+    if (!refInput.value.trim() || !_lb || !_lb._rpc) return;
+    claimBtn.disabled = true;
+    claimReferral(function (name, args) { return _lb._rpc(name, args); }, refInput.value).then(function (r) {
+      claimBtn.disabled = false;
+      if (r && r.ok) {
+        track('paywall_action', { action: 'referral_ok', trigger: 'settings' });
+        setText(refMsg, 'Done! You and your friend both got a month of Pro free. 🎉');
+        refInput.value = '';
+        refreshPro({ lb: _lb });
+        loadReferral();
+      } else {
+        track('paywall_action', { action: 'referral_failed', trigger: 'settings' });
+        setText(refMsg, (r && r.error) || 'That referral code is not valid.');
+      }
+    });
+  });
+  claimRow.appendChild(refInput); claimRow.appendChild(claimBtn);
+  refBox.appendChild(claimRow); refBox.appendChild(refMsg);
+  body.appendChild(refBox);
+
+  function loadReferral() {
+    if (!_lb || !_lb._rpc) { refBox.style.display = 'none'; return; }
+    fetchMyReferral(function (name, args) { return _lb._rpc(name, args); }).then(function (r) {
+      if (!r || !r.ok) { refBox.style.display = 'none'; return; }
+      setText(codeEl, r.code);
+      shareBtn.disabled = false;
+      shareBtn.onclick = function () {
+        track('paywall_action', { action: 'referral_share', trigger: 'settings' });
+        shareText({ title: 'Language Dash', text: 'Come and play Language Dash with me! Join through my link and we both get a month of Pro free.', url: shareLink(appPublicUrl(), 'app'), kind: 'app', surface: 'settings' });
+      };
+      var joined = Number(r.joined || 0);
+      var months = Number(r.earned_days || 0) / 30;
+      setText(joinedEl, joined
+        ? joined + (joined === 1 ? ' friend has' : ' friends have') + ' joined through your link · ' + months + (months === 1 ? ' month' : ' months') + ' of Pro earned.'
+        : 'No friends have joined through your link yet.');
+    });
+  }
+  loadReferral();
+
   d.appendChild(body);
   container.appendChild(d);
 }

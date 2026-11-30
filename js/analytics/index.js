@@ -7,6 +7,7 @@
 import { createAnalytics } from './core.js';
 import { collectContext } from './context.js';
 import { parseTouch, recordTouch, firstTouch, lastTouch, refCodeFor, decorateShareUrl } from './attribution.js';
+import { shareRef } from '../referral.js';
 import { createExperiments } from './experiments.js';
 import { analyticsEndpoint, appVersion } from './backend.js';
 
@@ -100,9 +101,9 @@ export function variant(name) {
   return analytics.consentState() === 'granted' ? experiments.getVariant(name) : '';
 }
 
-/** A share link with campaign tags and this install's referral code. */
+/** A share link with campaign tags and this player's referral code (their server referral code once it is known, else the install hash). */
 export function shareLink(url, kind) {
-  try { return decorateShareUrl(url, { kind: kind, refCode: refCodeFor(analytics.installId()) }); } catch (e) { return url; }
+  try { return decorateShareUrl(url, { kind: kind, refCode: shareRef(analytics.installId()) }); } catch (e) { return url; }
 }
 
 export { getContext };

@@ -22,7 +22,7 @@ export const PIN = 'SET search_path = ' + SCHEMA + ', pg_temp';
 // (README lists schema, policies, then the optional files; cohorts and discovery only need schema + policies, and pro/analytics
 // are independent of each other). lockdown.sql MUST be last: it closes everything, then opens the allow-lists. audit.sql is a
 // query, not DDL: it is rewritten separately and run AFTER the migration.
-export const FILE_ORDER = ['schema', 'policies', 'cohorts', 'discovery', 'pro', 'analytics', 'analytics_views', 'lockdown'];
+export const FILE_ORDER = ['schema', 'policies', 'cohorts', 'discovery', 'pro', 'referral', 'analytics', 'analytics_views', 'lockdown'];
 export const AUDIT_FILE = 'audit';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -73,6 +73,8 @@ export const TABLES = {
   pro_stripe_customers: { cls: 'member', userCols: ['user_id'] },
   pro_store_purchases: { cls: 'member', userCols: ['user_id'] },
   apple_tokens: { cls: 'member', userCols: ['user_id'], keepOnPurge: true },
+  referral_codes: { cls: 'member', userCols: ['user_id'] },
+  referrals: { cls: 'member', userCols: ['referred_user_id', 'referrer_user_id'] },
   cohorts: { cls: 'shared', userCols: [] },
   pro_codes: { cls: 'internal', userCols: [] },
   pro_stripe_events: { cls: 'internal', userCols: [] },
@@ -95,6 +97,7 @@ const VIEW_RULES = [
   [/^leaderboard_(best|alltime)$/, 'public leaderboard read model (security_invoker; anon may SELECT; signed-in non-members see nothing)'],
   [/^analytics_v_/, 'owner-only analytics view (no client privileges)'],
   [/^pro_v_/, 'owner-only Pro view (no client privileges)'],
+  [/^referral_v_/, 'owner-only referral view (no client privileges)'],
   [/^(moderation_queue|feedback_inbox)$/, 'owner-only inbox view (no client privileges)']
 ];
 
@@ -113,7 +116,7 @@ const GATED_RPCS = [
   'ranked_my_stats', 'ranked_top', 'cohort_create', 'cohort_join', 'cohort_leave', 'cohort_set_role', 'cohort_kick',
   'cohort_search', 'my_cohort', 'cohort_war_standings', 'school_standings', 'set_buddy_listing', 'my_buddy_listing',
   'remove_buddy_listing', 'find_buddies', 'set_group_discovery', 'discover_groups', 'join_public_group', 'cancel_group_request',
-  'group_requests', 'resolve_group_request', 'get_my_pro', 'start_my_trial', 'redeem_pro_code'
+  'group_requests', 'resolve_group_request', 'get_my_pro', 'start_my_trial', 'redeem_pro_code', 'my_referral', 'claim_referral'
 ];
 const PREDICATES = ['has_block_between', 'is_group_member', 'can_see_post', 'can_see_activity'];
 const INTERNAL = [
@@ -1271,7 +1274,7 @@ export function renderReportMarkdown(r) {
   L.push('');
   L.push('| Measure | Count |');
   L.push('| --- | --- |');
-  L.push('| Template statements read (schema, policies, cohorts, discovery, pro, analytics, analytics_views, lockdown) | ' + r.statementsIn + ' |');
+  L.push('| Template statements read (schema, policies, cohorts, discovery, pro, referral, analytics, analytics_views, lockdown) | ' + r.statementsIn + ' |');
   L.push('| Statements carried over | ' + r.statementsKept + ' |');
   L.push('| Statements removed (delete_my_account and its REVOKE/GRANT) | ' + r.statementsRemoved + ' |');
   L.push('| Statements in the migration (incl. wrapper, membership layer, gate, wipe, role grants) | ' + r.statementsOut + ' |');

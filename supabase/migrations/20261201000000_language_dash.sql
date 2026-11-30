@@ -2,7 +2,7 @@
 -- Language Dash in a SHARED Supabase project: everything lives in the schema "language_dash". Nothing is created in "public".
 --
 -- GENERATED FILE - do not edit by hand. Regenerate with:   node tools/ld-migrate/generate.mjs
--- Source: database/*.sql (schema.sql=2493b036194c64c2 policies.sql=db83550c982944b2 cohorts.sql=7e178c2d63f078e4 discovery.sql=bca2b4a571e153a5 pro.sql=cec067c3bcfe5ec8 analytics.sql=9e9eaf91481ab26b analytics_views.sql=0eb8c754b59acfa1 lockdown.sql=8652950c3e186272 audit.sql=9aaca59d7da385a4)
+-- Source: database/*.sql (schema.sql=aab7c04601e799be policies.sql=f9e6655dc98820b7 cohorts.sql=c29e96b391e2d298 discovery.sql=bca2b4a571e153a5 pro.sql=582ed0f952695d3c referral.sql=9a97e4d1d0cd8176 analytics.sql=9e9eaf91481ab26b analytics_views.sql=7ee1b396e5e8a29e lockdown.sql=3a9210e22034495c audit.sql=606293d8f8515ed9)
 -- How it works and how to verify it: docs/SHARED-PROJECT-MIGRATION.md
 --
 -- Safe to run more than once. Runs in ONE transaction; the guard below aborts if search_path did not take effect, so a
@@ -166,11 +166,6 @@ CREATE TRIGGER scores_sanity_trg BEFORE INSERT ON scores
 CREATE OR REPLACE FUNCTION scores_keep_best() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 BEGIN
-  -- Serialise submissions for the same player, mode and season for the length of this transaction:
-  -- the check, delete and insert below are three separate steps, and two overlapping submissions
-  -- could otherwise both pass the check against the same stored best (keeping duplicates), or the
-  -- delete could remove a better row a concurrent submission had just committed.
-  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.user_id::text || ':' || NEW.mode || ':' || NEW.season, 0));
   IF EXISTS (
     SELECT 1 FROM scores
     WHERE user_id = NEW.user_id AND mode = NEW.mode AND season = NEW.season AND score >= NEW.score
@@ -892,11 +887,7 @@ BEGIN
     -- push out the biggest one
     AND s.run_count >= coalesce((SELECT b.run_count FROM player_saves_backup b WHERE b.user_id = p_uid), 0)
   ON CONFLICT (user_id) DO UPDATE
-    SET data = excluded.data, run_count = excluded.run_count, saved_at = excluded.saved_at
-    -- the SELECT guard above reads this call's snapshot: if a richer backup was committed by a concurrent call
-    -- while this one waited on the conflict, the update must not go through over it. This WHERE is judged against
-    -- the conflicting row as committed, so the smaller candidate is dropped instead.
-    WHERE player_saves_backup.run_count <= excluded.run_count;
+    SET data = excluded.data, run_count = excluded.run_count, saved_at = excluded.saved_at;
 END;
 $$;
 
@@ -910,16 +901,12 @@ AS $$
 DECLARE
   uid uuid := auth.uid();
   b player_saves_backup%ROWTYPE;
-  new_ts timestamptz;
+  new_ts timestamptz := clock_timestamp();
 BEGIN
   IF NOT language_dash.is_member() THEN RAISE EXCEPTION 'not_a_member' USING ERRCODE = '42501'; END IF;
   IF uid IS NULL THEN
     RAISE EXCEPTION 'Not authenticated';
   END IF;
-  -- Lock the live row first (as push_save and force_save do) and take the timestamp after the lock, so a
-  -- restore can never write an older timestamp over a save committed while this call was waiting.
-  PERFORM 1 FROM player_saves WHERE user_id = uid FOR UPDATE;
-  new_ts := clock_timestamp();
   SELECT * INTO b FROM player_saves_backup WHERE user_id = uid;
   IF NOT FOUND THEN
     RETURN NULL;
@@ -942,7 +929,7 @@ AS $$
 DECLARE
   uid uuid := auth.uid();
   current_ts timestamptz;
-  new_ts timestamptz;
+  new_ts timestamptz := clock_timestamp();
 BEGIN
   IF NOT language_dash.is_member() THEN RAISE EXCEPTION 'not_a_member' USING ERRCODE = '42501'; END IF;
   IF uid IS NULL THEN
@@ -953,9 +940,6 @@ BEGIN
   END IF;
 
   SELECT updated_at INTO current_ts FROM player_saves WHERE user_id = uid FOR UPDATE;
-  -- The new timestamp is taken only after the live row is locked (or known not to exist): writers are
-  -- serialised by that lock, so a save's timestamp can never be older than the save it replaces.
-  new_ts := clock_timestamp();
 
   IF FOUND THEN
     -- Someone else (another device) saved since the caller last synced.
@@ -970,16 +954,8 @@ BEGIN
       -- The caller believed a save existed but it is gone; treat as a new save.
       NULL;
     END IF;
-    -- A concurrent first save for this account can commit between the SELECT above and this INSERT (the
-    -- SELECT locked nothing: there was no row). ON CONFLICT DO NOTHING turns that race into this function's
-    -- conflict signal (NULL, as in the found branch) instead of a primary key exception escaping to the caller.
     INSERT INTO player_saves (user_id, data, run_count, updated_at)
-    VALUES (uid, p_data, greatest(p_run_count, 0), new_ts)
-    ON CONFLICT (user_id) DO NOTHING
-    RETURNING updated_at INTO new_ts;
-    IF NOT FOUND THEN
-      RETURN NULL;
-    END IF;
+    VALUES (uid, p_data, greatest(p_run_count, 0), new_ts);
   END IF;
 
   RETURN new_ts;
@@ -995,7 +971,7 @@ SET search_path = language_dash, pg_temp
 AS $$
 DECLARE
   uid uuid := auth.uid();
-  new_ts timestamptz;
+  new_ts timestamptz := clock_timestamp();
 BEGIN
   IF NOT language_dash.is_member() THEN RAISE EXCEPTION 'not_a_member' USING ERRCODE = '42501'; END IF;
   IF uid IS NULL THEN
@@ -1004,11 +980,6 @@ BEGIN
   IF pg_column_size(p_data) > 3000000 THEN
     RAISE EXCEPTION 'Save is too large';
   END IF;
-  -- Take the live row's lock before anything else, exactly as push_save does, and only then the timestamp:
-  -- without the lock, an earlier started call could pause (inside keep_richest_save, say) while a later call
-  -- committed, then write its older timestamp over the newer save.
-  PERFORM 1 FROM player_saves WHERE user_id = uid FOR UPDATE;
-  new_ts := clock_timestamp();
   PERFORM keep_richest_save(uid, greatest(p_run_count, 0));
   INSERT INTO player_saves (user_id, data, run_count, updated_at)
   VALUES (uid, p_data, greatest(p_run_count, 0), new_ts)
@@ -1069,10 +1040,6 @@ CREATE TABLE IF NOT EXISTS ranked_matches (
   winner_id      uuid,
   CHECK (host_id <> guest_id)
 );
--- How the match was settled: 'win' (winner_id says who), 'draw' (an agreed or unopposed draw), or 'disputed'
--- (the two reports disagreed, so nobody gained anything). Recorded by ranked_try_settle on every path: cohort
--- war points read this, because a disputed match must not pay draw points just because one side claimed a draw.
-ALTER TABLE ranked_matches ADD COLUMN IF NOT EXISTS outcome text;
 CREATE INDEX IF NOT EXISTS ranked_matches_host_idx ON ranked_matches (host_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS ranked_reports (
@@ -1159,7 +1126,7 @@ BEGIN
     ELSIF hr.outcome = 'draw' AND gr.outcome = 'draw' THEN host_out := 'draw'; guest_out := 'draw';
     ELSE
       -- the two stories do not match: nobody gains or loses anything
-      UPDATE ranked_matches SET settled = true, outcome = 'disputed' WHERE id = p_match;
+      UPDATE ranked_matches SET settled = true WHERE id = p_match;
       RETURN true;
     END IF;
   ELSIF hr.user_id IS NOT NULL THEN
@@ -1184,8 +1151,7 @@ BEGIN
   PERFORM ranked_apply(m.host_id, m.host_trophies, m.guest_trophies, host_out);
   PERFORM ranked_apply(m.guest_id, m.guest_trophies, m.host_trophies, guest_out);
   UPDATE ranked_matches SET settled = true,
-    winner_id = CASE WHEN host_out = 'win' THEN m.host_id WHEN guest_out = 'win' THEN m.guest_id ELSE NULL END,
-    outcome = CASE WHEN host_out = 'draw' THEN 'draw' ELSE 'win' END
+    winner_id = CASE WHEN host_out = 'win' THEN m.host_id WHEN guest_out = 'win' THEN m.guest_id ELSE NULL END
   WHERE id = p_match;
   RETURN true;
 END;
@@ -1209,23 +1175,6 @@ BEGIN
   IF code !~ '^[A-Z0-9]{5}$' THEN RAISE EXCEPTION 'Bad room code'; END IF;
   INSERT INTO player_trophies (user_id) VALUES (me) ON CONFLICT DO NOTHING;
   SELECT trophies INTO my_t FROM player_trophies WHERE user_id = me;
-
-  -- One live match at a time: a caller who is already in an unsettled match gets that match back
-  -- instead of being paired into a second one. (The window matches ranked_poll_match's horizon:
-  -- past it an unsettled match is abandoned, and settlement owns any match with reports in.)
-  SELECT * INTO m FROM ranked_matches
-   WHERE (host_id = me OR guest_id = me) AND NOT settled
-     AND created_at > now() - interval '2 minutes'
-   ORDER BY created_at DESC LIMIT 1;
-  IF FOUND THEN
-    DELETE FROM ranked_queue WHERE user_id = me;
-    RETURN jsonb_build_object('role', CASE WHEN m.host_id = me THEN 'host' ELSE 'guest' END,
-                              'match_id', m.id, 'room_code', m.room_code,
-                              'own_trophies', CASE WHEN m.host_id = me THEN m.host_trophies ELSE m.guest_trophies END,
-                              'opponent_trophies', CASE WHEN m.host_id = me THEN m.guest_trophies ELSE m.host_trophies END,
-                              'existing', true);
-  END IF;
-
   DELETE FROM ranked_queue WHERE user_id = me;
 
   -- a waiting player of similar strength; the window widens 10 trophies per second waited
@@ -1402,17 +1351,11 @@ ALTER TABLE card_reports ENABLE ROW LEVEL SECURITY;
 
 -- ==================== SCORES POLICIES ====================
 
--- Scores are readable when the player's profile is public (the leaderboard is public), and always by
--- the player themselves. A hidden profile's raw score rows are NOT public: the leaderboard views have
--- always filtered on visible = true, and this policy now matches them, so hiding a profile hides the
--- scores behind it too instead of only removing the board entry.
+-- Anyone can read scores (leaderboard is public).
 DROP POLICY IF EXISTS "scores_select_public" ON scores;
 CREATE POLICY "scores_select_public"
   ON scores FOR SELECT
-  USING (
-    auth.uid() = user_id
-    OR EXISTS (SELECT 1 FROM player_profiles p WHERE p.user_id = scores.user_id AND p.visible = true)
-  );
+  USING (true);
 
 -- Authenticated users can insert their own scores.
 DROP POLICY IF EXISTS "scores_insert_own" ON scores;
@@ -1514,8 +1457,6 @@ CREATE POLICY "invites_insert_own"
   ON match_invites FOR INSERT
   WITH CHECK (
     auth.uid() = from_user
-    AND status = 'pending'
-    AND NOT has_block_between(auth.uid(), to_user)
     AND EXISTS (
       SELECT 1 FROM friends f
       WHERE f.status = 'accepted'
@@ -1794,8 +1735,6 @@ CREATE TABLE IF NOT EXISTS cohort_members (
   PRIMARY KEY (cohort_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS cohort_members_cohort_idx ON cohort_members (cohort_id);
--- At most one leader per cohort, enforced by the storage itself (cohort_set_role also locks the rows).
-CREATE UNIQUE INDEX IF NOT EXISTS cohort_members_one_leader_idx ON cohort_members (cohort_id) WHERE role = 'leader';
 
 CREATE TABLE IF NOT EXISTS cohort_war_points (
   week       text NOT NULL,
@@ -1942,20 +1881,12 @@ BEGIN
   IF p_role NOT IN ('leader', 'officer', 'member') THEN RAISE EXCEPTION 'Bad role'; END IF;
   SELECT * INTO mine FROM cohort_members WHERE user_id = me;
   IF NOT FOUND OR mine.role <> 'leader' THEN RAISE EXCEPTION 'Only the leader can do that'; END IF;
-  -- Lock the cohort's membership rows and check leadership again on the locked rows: two overlapping
-  -- transfers (two devices, a double submit) could otherwise both pass the check above on the same
-  -- pre-transfer snapshot, promote two different members, and leave the cohort with two leaders.
-  PERFORM 1 FROM cohort_members WHERE cohort_id = mine.cohort_id FOR UPDATE;
-  SELECT * INTO mine FROM cohort_members WHERE user_id = me;
-  IF NOT FOUND OR mine.role <> 'leader' THEN RAISE EXCEPTION 'Only the leader can do that'; END IF;
   SELECT * INTO theirs FROM cohort_members WHERE user_id = p_user AND cohort_id = mine.cohort_id;
   IF NOT FOUND OR p_user = me THEN RAISE EXCEPTION 'Not a member of your cohort'; END IF;
-  -- A leadership transfer steps down FIRST: the one-leader index allows no moment with two leaders,
-  -- and the call is atomic, so a failure after the step-down restores the old leader.
+  UPDATE cohort_members SET role = p_role WHERE cohort_id = mine.cohort_id AND user_id = p_user;
   IF p_role = 'leader' THEN
     UPDATE cohort_members SET role = 'officer' WHERE cohort_id = mine.cohort_id AND user_id = me;
   END IF;
-  UPDATE cohort_members SET role = p_role WHERE cohort_id = mine.cohort_id AND user_id = p_user;
 END;
 $$;
 
@@ -2080,12 +2011,7 @@ DECLARE
 BEGIN
   SELECT cohort_id INTO cid FROM cohort_members WHERE user_id = p_user;
   IF cid IS NULL THEN RETURN; END IF;
-  -- One lock per player and week, then the cap is measured on everything the player has earned this week
-  -- in every cohort: the limit is per player per week (as the war rules state), so leaving and joining
-  -- another cohort cannot reset it, and two awards landing at once cannot both spend the same allowance
-  -- (the old code computed the award from an unlocked read of just the current cohort's row).
-  PERFORM pg_advisory_xact_lock(hashtextextended(p_user::text || ':' || wk, 0));
-  SELECT coalesce(sum(points), 0) INTO have FROM cohort_war_points WHERE week = wk AND user_id = p_user;
+  SELECT coalesce(points, 0) INTO have FROM cohort_war_points WHERE week = wk AND cohort_id = cid AND user_id = p_user;
   have := coalesce(have, 0);
   give := least(p_points, 100 - have);   -- at most 100 points per player per week
   IF give <= 0 THEN RETURN; END IF;
@@ -2101,9 +2027,7 @@ BEGIN
   IF NEW.settled AND NOT OLD.settled THEN
     IF NEW.winner_id IS NOT NULL THEN
       PERFORM cohort_add_war_points(NEW.winner_id, 10);
-    ELSIF NEW.outcome = 'draw' THEN
-      -- the settled outcome, recorded by ranked_try_settle: a match whose reports disagreed settles as
-      -- 'disputed' and pays nothing, even when one side's report claimed a draw
+    ELSIF EXISTS (SELECT 1 FROM ranked_reports r WHERE r.match_id = NEW.id AND r.outcome = 'draw') THEN
       PERFORM cohort_add_war_points(NEW.host_id, 3);
       PERFORM cohort_add_war_points(NEW.guest_id, 3);
     END IF;
@@ -2420,31 +2344,6 @@ CREATE TABLE IF NOT EXISTS pro_entitlements (
 -- When this stretch of Pro began: kept across renewals, restarted after a lapse or when a trial turns into a purchase.
 -- The monthly Locker gift counts its months from here.
 ALTER TABLE pro_entitlements ADD COLUMN IF NOT EXISTS started_at timestamptz NOT NULL DEFAULT now();
--- When the member's Stripe subscription was cancelled (in the app, or in Stripe's portal): from then on nothing more
--- will be charged, even though the paid time runs on to `until`. delete_my_ld_data blocks deletion only while a
--- subscription is still billing, so it reads this, not `until` alone. Set by pro_set_billing_cancelled; a fresh
--- subscription grant clears it (the subscription is billing again).
-ALTER TABLE pro_entitlements ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
-
--- Every independent grant of Pro a member holds, one row per (plan, source): a redeemed code, a Stripe subscription,
--- a store purchase, a trial. pro_entitlements above is the summary the app reads (the furthest-reaching grant names
--- it); this ledger is what the grant and revoke functions keep, so taking one grant back (a refunded lifetime, say)
--- can never erase another the member still holds (a code they redeemed). pro_sync_entitlement rebuilds the summary
--- from here. Service role only, like the summary.
-CREATE TABLE IF NOT EXISTS pro_grants (
-  user_id uuid NOT NULL,
-  plan text NOT NULL,
-  source text NOT NULL DEFAULT 'manual',
-  until timestamptz NOT NULL,
-  trial boolean NOT NULL DEFAULT false,
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (user_id, plan, source)
-);
-ALTER TABLE pro_grants ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON pro_grants FROM PUBLIC, anon, authenticated;
-
--- (No backfill statement here: pro_sync_entitlement seeds the ledger from a member's summary row the first
--- time it runs for them, and the live project was seeded with the same insert during the rollout.)
 
 -- Locker items bought with real money (the premium items). One row per member and item; kept for good unless refunded.
 CREATE TABLE IF NOT EXISTS pro_items (
@@ -2561,64 +2460,27 @@ BEGIN
   RETURN jsonb_build_object('ok', true, 'until', new_until, 'days', 7);
 END $$;
 
--- Rebuild the pro_entitlements summary from the member's ledger of grants (pro_grants): the summary's until is the
--- furthest any grant reaches, and its plan, source and trial come from that grant. A member whose summary predates
--- the ledger is seeded from it first, so the summary they hold becomes their first grant and nothing is lost.
--- started_at follows the summary's own rule: kept across renewals, restarted after a lapse or when a trial turns
--- into a purchase. cancelled_at is not the ledger's business and is never touched here. Internal: service role only.
-CREATE OR REPLACE FUNCTION pro_sync_entitlement(p_user uuid) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-DECLARE cur pro_entitlements%ROWTYPE; win pro_grants%ROWTYPE; new_started timestamptz;
-BEGIN
-  SELECT * INTO cur FROM pro_entitlements WHERE user_id = p_user;
-  IF cur.user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pro_grants WHERE user_id = p_user) THEN
-    INSERT INTO pro_grants (user_id, plan, source, until, trial, updated_at)
-    VALUES (p_user, cur.plan, cur.source, cur.until, cur.trial, cur.updated_at) ON CONFLICT DO NOTHING;
-    SELECT * INTO cur FROM pro_entitlements WHERE user_id = p_user;
-  END IF;
-  SELECT * INTO win FROM pro_grants WHERE user_id = p_user
-    ORDER BY (until > now()) DESC, until DESC, updated_at DESC LIMIT 1;
-  IF NOT FOUND THEN RETURN; END IF;
-  new_started := CASE
-    WHEN cur.user_id IS NULL THEN now()
-    WHEN cur.until <= now() THEN now()
-    WHEN cur.trial AND NOT win.trial THEN now()
-    ELSE cur.started_at END;
-  INSERT INTO pro_entitlements AS e (user_id, plan, source, until, trial, updated_at, started_at)
-  VALUES (p_user, win.plan, win.source, win.until, win.trial, now(), new_started)
-  ON CONFLICT (user_id) DO UPDATE SET
-    plan = excluded.plan, source = excluded.source, until = excluded.until, trial = excluded.trial,
-    updated_at = now(), started_at = excluded.started_at;
-END $$;
-
--- Give Pro for some days (adds to what that grant already has left). Service role / SQL editor only.
+-- Give Pro for some days (adds to what is left). Service role / SQL editor only.
 CREATE OR REPLACE FUNCTION pro_grant(p_user uuid, p_days integer, p_plan text DEFAULT 'pro', p_source text DEFAULT 'manual', p_trial boolean DEFAULT false) RETURNS timestamptz
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-DECLARE new_until timestamptz; plan_v text := coalesce(p_plan, 'pro'); source_v text := coalesce(p_source, 'manual');
+DECLARE new_until timestamptz;
 BEGIN
   IF p_days IS NULL OR p_days < 1 OR p_days > 3650 THEN RAISE EXCEPTION 'days must be 1 to 3650'; END IF;
-  PERFORM pro_sync_entitlement(p_user);
-  INSERT INTO pro_grants AS g (user_id, plan, source, until, trial, updated_at)
-  VALUES (p_user, plan_v, source_v, now() + make_interval(days => p_days), coalesce(p_trial, false), now())
-  ON CONFLICT (user_id, plan, source) DO UPDATE SET
-    until = greatest(g.until, now()) + make_interval(days => p_days),
-    trial = excluded.trial AND g.until > now(), updated_at = now();
-  -- a fresh subscription grant means the subscription is billing again (see pro_set_billing_cancelled)
-  IF source_v = 'stripe' AND plan_v IN ('monthly', 'yearly', 'pass3m') THEN
-    UPDATE pro_entitlements SET cancelled_at = NULL WHERE user_id = p_user;
-  END IF;
-  PERFORM pro_sync_entitlement(p_user);
-  SELECT until INTO new_until FROM pro_entitlements WHERE user_id = p_user;
+  INSERT INTO pro_entitlements AS e (user_id, plan, source, until, trial, updated_at, started_at)
+  VALUES (p_user, coalesce(p_plan, 'pro'), coalesce(p_source, 'manual'), now() + make_interval(days => p_days), coalesce(p_trial, false), now(), now())
+  ON CONFLICT (user_id) DO UPDATE SET
+    until = greatest(e.until, now()) + make_interval(days => p_days),
+    plan = excluded.plan, source = excluded.source, trial = excluded.trial AND e.until > now(), updated_at = now(),
+    started_at = CASE WHEN e.until <= now() OR (e.trial AND NOT excluded.trial) THEN now() ELSE e.started_at END
+  RETURNING until INTO new_until;
   RETURN new_until;
 END $$;
 
--- End someone's Pro now: every grant they hold, not just the one the summary happens to name. Service role only.
+-- End someone's Pro now. Service role / SQL editor only.
 CREATE OR REPLACE FUNCTION pro_revoke(p_user uuid) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-BEGIN
-  UPDATE pro_grants SET until = now(), updated_at = now() WHERE user_id = p_user;
+LANGUAGE sql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
   UPDATE pro_entitlements SET until = now(), updated_at = now() WHERE user_id = p_user;
-END $$;
+$$;
 
 -- Give a member a premium Locker item they paid for (safe to repeat). Service role only.
 -- Returns 'granted' (new), 'already' (the same payment again, or an older item with no payment on record) or 'duplicate'
@@ -2654,25 +2516,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = language_dash, pg_temp AS
   SELECT EXISTS (SELECT 1 FROM pro_items WHERE user_id = p_user AND item_id = p_item);
 $$;
 
--- Take back only a particular plan (a refunded lifetime must not end a subscription the same person also holds —
--- nor a code grant, nor anything else in the ledger: only that plan's grants end, and the summary is rebuilt from
--- what remains). Service role only.
+-- Take back only a particular plan (a refunded lifetime must not end a subscription the same person also holds). Service role only.
 CREATE OR REPLACE FUNCTION pro_revoke_plan(p_user uuid, p_plan text) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-BEGIN
-  PERFORM pro_sync_entitlement(p_user);
-  UPDATE pro_grants SET until = now(), updated_at = now() WHERE user_id = p_user AND plan = p_plan;
-  PERFORM pro_sync_entitlement(p_user);
-END $$;
-
--- Record that a member's Stripe subscription was cancelled (true) or is billing again (false). The paid time in
--- `until` does not change: only the "still billing" fact that delete_my_ld_data checks. Called by the checkout
--- function after it cancels in Stripe, and by the webhook when Stripe reports a cancellation (or an undo).
--- Service role only.
-CREATE OR REPLACE FUNCTION pro_set_billing_cancelled(p_user uuid, p_cancelled boolean) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-  UPDATE pro_entitlements SET cancelled_at = CASE WHEN coalesce(p_cancelled, false) THEN now() ELSE NULL END, updated_at = now()
-  WHERE user_id = p_user;
+  UPDATE pro_entitlements SET until = now(), updated_at = now() WHERE user_id = p_user AND plan = p_plan;
 $$;
 
 -- Forget a member's payment records when their account is deleted (these tables hold a user id but, unlike the rest of the
@@ -2681,7 +2528,6 @@ CREATE OR REPLACE FUNCTION pro_forget_user(p_user uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 BEGIN
   DELETE FROM pro_entitlements WHERE user_id = p_user;
-  DELETE FROM pro_grants WHERE user_id = p_user;
   DELETE FROM pro_items WHERE user_id = p_user;
   DELETE FROM pro_library WHERE user_id = p_user;
   DELETE FROM pro_trials WHERE user_id = p_user;
@@ -2692,10 +2538,8 @@ BEGIN
   DELETE FROM pro_store_purchases WHERE user_id = p_user;
 END $$;
 
--- The Sign in with Apple token of an account, kept only so that removing the sign-in can revoke it (an App Store rule).
--- Service role only. It is removed by pro_forget_user when the sign-in itself is removed. Deleting only the Language
--- Dash data (delete_my_ld_data) deliberately keeps it: the login still exists afterwards, and a later sign-in removal
--- still has to be able to revoke it.
+-- The Sign in with Apple token of an account, kept only so that deleting the account can revoke it (an App Store rule).
+-- Service role only; it is removed with the account.
 CREATE TABLE IF NOT EXISTS apple_tokens (
   user_id uuid PRIMARY KEY,
   refresh_token text NOT NULL,
@@ -2784,28 +2628,22 @@ BEGIN
 END $$;
 
 -- Set Pro to last until an exact moment (a web subscription: the end of the period just paid). Never shortens a longer
--- lifetime or code grant: the grant is recorded in the ledger under its own (plan, source), and the summary keeps
--- whichever grant reaches furthest. Service role only.
+-- lifetime or code grant. Service role only.
 CREATE OR REPLACE FUNCTION pro_grant_until(p_user uuid, p_until timestamptz, p_plan text DEFAULT 'pro', p_source text DEFAULT 'stripe', p_trial boolean DEFAULT false) RETURNS timestamptz
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-DECLARE new_until timestamptz; plan_v text := coalesce(p_plan, 'pro'); source_v text := coalesce(p_source, 'stripe');
+DECLARE new_until timestamptz;
 BEGIN
   IF p_until IS NULL OR p_until > now() + interval '3651 days' THEN RAISE EXCEPTION 'until is out of range'; END IF;
-  PERFORM pro_sync_entitlement(p_user);
-  INSERT INTO pro_grants AS g (user_id, plan, source, until, trial, updated_at)
-  VALUES (p_user, plan_v, source_v, p_until, coalesce(p_trial, false), now())
-  ON CONFLICT (user_id, plan, source) DO UPDATE SET
-    until = greatest(g.until, excluded.until),
-    trial = CASE WHEN excluded.until >= g.until THEN excluded.trial ELSE g.trial END, updated_at = now();
-  PERFORM pro_sync_entitlement(p_user);
-  -- a subscription grant that ends up naming the summary means that subscription is the live one: it is billing
-  -- again, so any recorded cancellation no longer holds (the summary's plan and source are the winning grant's,
-  -- and (plan, source) is the ledger key, so this can only be this grant)
-  IF source_v = 'stripe' AND plan_v IN ('monthly', 'yearly', 'pass3m')
-     AND EXISTS (SELECT 1 FROM pro_entitlements WHERE user_id = p_user AND plan = plan_v AND source = source_v) THEN
-    UPDATE pro_entitlements SET cancelled_at = NULL WHERE user_id = p_user;
-  END IF;
-  SELECT until INTO new_until FROM pro_entitlements WHERE user_id = p_user;
+  INSERT INTO pro_entitlements AS e (user_id, plan, source, until, trial, updated_at, started_at)
+  VALUES (p_user, coalesce(p_plan, 'pro'), coalesce(p_source, 'stripe'), p_until, coalesce(p_trial, false), now(), now())
+  ON CONFLICT (user_id) DO UPDATE SET
+    until = greatest(e.until, excluded.until),
+    plan = CASE WHEN excluded.until >= e.until THEN excluded.plan ELSE e.plan END,
+    source = CASE WHEN excluded.until >= e.until THEN excluded.source ELSE e.source END,
+    trial = excluded.trial AND excluded.until >= e.until,
+    updated_at = now(),
+    started_at = CASE WHEN e.until <= now() OR (e.trial AND NOT excluded.trial) THEN now() ELSE e.started_at END
+  RETURNING until INTO new_until;
   RETURN new_until;
 END $$;
 
@@ -2856,8 +2694,6 @@ REVOKE ALL ON FUNCTION get_my_pro() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION pro_grant(uuid, integer, text, text, boolean) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION pro_revoke(uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION pro_revoke_plan(uuid, text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_sync_entitlement(uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_set_billing_cancelled(uuid, boolean) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION pro_grant_item(uuid, text, text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION pro_revoke_item(uuid, text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION pro_has_item(uuid, text) FROM PUBLIC, anon, authenticated;
@@ -2916,6 +2752,141 @@ FROM pro_stripe_events WHERE handled_at > now() - interval '7 days' GROUP BY 1 O
 
 REVOKE ALL ON pro_v_active, pro_v_codes, pro_v_redemptions, pro_v_items, pro_v_store, pro_v_recent_events FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION pro_make_code(integer, text, integer, integer, text) FROM PUBLIC, anon, authenticated;
+
+-- ===================================================================================================================
+-- from database/referral.sql
+-- ===================================================================================================================
+
+-- ================================================================
+-- Language Dash referrals: invite a friend, and you both get a month of Pro. Safe to run again.
+--
+-- Every signed-in player has one referral code (12 hex characters, so it survives the share link cleaning in
+-- js/analytics/attribution.js unchanged, and its length keeps it apart from the 10 character install hash). Share
+-- links carry it as ?r=<code>. When a new player signs up through the link and their account claims the code, BOTH
+-- sides are granted 30 days of Pro through pro_grant (source 'referral'): the friend who shared, and the friend
+-- who joined. One claim per account, ever: a player can only be the referred side once.
+--
+-- The app can only ask for its own code and claim a friend's; it cannot grant itself anything. The tables are
+-- closed to everyone, like the Pro tables in pro.sql.
+-- ================================================================
+
+CREATE TABLE IF NOT EXISTS referral_codes (
+  user_id uuid PRIMARY KEY,
+  code text NOT NULL UNIQUE CHECK (code ~ '^[0-9a-f]{12}$'),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS referrals (
+  referred_user_id uuid PRIMARY KEY,
+  referrer_user_id uuid NOT NULL,
+  code text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS referrals_referrer ON referrals (referrer_user_id);
+
+ALTER TABLE referral_codes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE referrals ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON referral_codes, referrals FROM PUBLIC, anon, authenticated;
+
+-- My referral code, and how it is doing: { ok, code, joined, earned_days } or { ok: false, error }.
+-- The code is made on the first call and never changes. joined counts the friends who joined through it;
+-- earned_days is 30 for each of them (the month of Pro each join granted).
+CREATE OR REPLACE FUNCTION my_referral() RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+DECLARE me uuid := auth.uid(); my_code text; j integer; i integer;
+BEGIN
+  IF NOT language_dash.is_member() THEN RAISE EXCEPTION 'not_a_member' USING ERRCODE = '42501'; END IF;
+  IF me IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'Sign in first.'); END IF;
+  -- a referral belongs to one real account (an email and a password), never to a guest
+  IF pro_is_guest() THEN RETURN jsonb_build_object('ok', false, 'error', 'Create a free account first (Friends → Account), so your referral code is tied to you.'); END IF;
+  SELECT code INTO my_code FROM referral_codes WHERE user_id = me;
+  IF NOT FOUND THEN
+    FOR i IN 1..10 LOOP
+      my_code := substr(md5(random()::text || clock_timestamp()::text || txid_current()::text), 1, 12);
+      BEGIN
+        INSERT INTO referral_codes (user_id, code) VALUES (me, my_code);
+        EXIT;
+      EXCEPTION WHEN unique_violation THEN
+        -- either this account got its code from a call racing this one (keep that code), or the code itself
+        -- collided with someone else's (try a fresh one)
+        SELECT code INTO my_code FROM referral_codes WHERE user_id = me;
+        IF FOUND THEN EXIT; END IF;
+      END;
+    END LOOP;
+  END IF;
+  SELECT count(*) INTO j FROM referrals WHERE referrer_user_id = me;
+  RETURN jsonb_build_object('ok', true, 'code', my_code, 'joined', j, 'earned_days', 30 * j);
+END $$;
+
+-- Claim a friend's referral code: { ok, days, until } or { ok: false, error }. Both sides get 30 days of Pro.
+-- Ten wrong guesses an hour is the limit (the same pro_attempts guard as redeem_pro_code).
+CREATE OR REPLACE FUNCTION claim_referral(p_code text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+DECLARE
+  me uuid := auth.uid();
+  clean_code text;
+  referrer uuid;
+  h timestamptz := date_trunc('hour', now());
+  tries integer;
+  new_until timestamptz;
+BEGIN
+  IF NOT language_dash.is_member() THEN RAISE EXCEPTION 'not_a_member' USING ERRCODE = '42501'; END IF;
+  IF me IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'Sign in first.'); END IF;
+  IF pro_is_guest() THEN RETURN jsonb_build_object('ok', false, 'error', 'Create a free account first (Friends → Account), so the reward is tied to you.'); END IF;
+  INSERT INTO pro_attempts (user_id, hour, n) VALUES (me, h, 0) ON CONFLICT DO NOTHING;
+  SELECT n INTO tries FROM pro_attempts WHERE user_id = me AND hour = h;
+  IF tries >= 10 THEN RETURN jsonb_build_object('ok', false, 'error', 'Too many tries. Please wait an hour.'); END IF;
+  clean_code := regexp_replace(lower(coalesce(p_code, '')), '[^0-9a-f]', '', 'g');
+  SELECT user_id INTO referrer FROM referral_codes WHERE code = clean_code;
+  IF NOT FOUND THEN
+    UPDATE pro_attempts SET n = n + 1 WHERE user_id = me AND hour = h;
+    RETURN jsonb_build_object('ok', false, 'error', 'That referral code is not valid.');
+  END IF;
+  IF referrer = me THEN RETURN jsonb_build_object('ok', false, 'error', 'That is your own referral code.'); END IF;
+  IF EXISTS (SELECT 1 FROM referrals WHERE referred_user_id = me) THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'You have already joined through a friend.');
+  END IF;
+  BEGIN
+    INSERT INTO referrals (referred_user_id, referrer_user_id, code) VALUES (me, referrer, clean_code);
+  EXCEPTION WHEN unique_violation THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'You have already joined through a friend.');
+  END;
+  PERFORM pro_grant(referrer, 30, 'pro', 'referral', false);
+  new_until := pro_grant(me, 30, 'pro', 'referral', false);
+  RETURN jsonb_build_object('ok', true, 'days', 30, 'until', new_until);
+END $$;
+
+-- Forget a member's payment records when their account is deleted (these tables hold a user id but, unlike the rest of the
+-- app's data, do not cascade from the login). Service role / the delete function only.
+-- (The same function as in pro.sql, with the referral rows added: the player's own code, and every referral
+-- where they were either side.)
+CREATE OR REPLACE FUNCTION pro_forget_user(p_user uuid) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+BEGIN
+  DELETE FROM pro_entitlements WHERE user_id = p_user;
+  DELETE FROM pro_items WHERE user_id = p_user;
+  DELETE FROM pro_library WHERE user_id = p_user;
+  DELETE FROM pro_trials WHERE user_id = p_user;
+  DELETE FROM pro_redemptions WHERE user_id = p_user;
+  DELETE FROM pro_attempts WHERE user_id = p_user;
+  DELETE FROM pro_stripe_customers WHERE user_id = p_user;
+  DELETE FROM apple_tokens WHERE user_id = p_user;
+  DELETE FROM pro_store_purchases WHERE user_id = p_user;
+  DELETE FROM referral_codes WHERE user_id = p_user;
+  DELETE FROM referrals WHERE referred_user_id = p_user OR referrer_user_id = p_user;
+END $$;
+
+REVOKE ALL ON FUNCTION my_referral() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION claim_referral(text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION pro_forget_user(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION my_referral() TO authenticated;
+GRANT EXECUTE ON FUNCTION claim_referral(text) TO authenticated;
+
+-- Owner view: who joined through whom, and when
+CREATE OR REPLACE VIEW referral_v_list AS
+SELECT referred_user_id, referrer_user_id, code, created_at FROM referrals ORDER BY created_at DESC;
+
+REVOKE ALL ON referral_v_list FROM PUBLIC, anon, authenticated;
 
 -- ===================================================================================================================
 -- from database/analytics.sql
@@ -3337,7 +3308,6 @@ WITH last_end AS (
 )
 SELECT s.session_id, s.install_id, s.started_at, s.started_at::date AS day, s.platform, s.version, s.os, s.os_major, s.browser, s.form, s.tier, s.language,
        s.tz_offset, s.screen_w, s.screen_h, s.connection, s.standalone, s.last_channel, s.last_source,
-       (l.session_id IS NOT NULL) AS has_summary,
        analytics_num(l.props, 'duration_s') AS duration_s, analytics_num(l.props, 'active_s') AS active_s, analytics_num(l.props, 'runs') AS runs,
        analytics_num(l.props, 'answers') AS answers, analytics_num(l.props, 'screens') AS screens, analytics_num(l.props, 'errors') AS errors,
        analytics_bool(l.props, 'in_run') AS ended_in_run, l.props ->> 'last_screen' AS last_screen
@@ -3786,21 +3756,14 @@ SELECT * FROM analytics_v_card_difficulty WHERE correct_pct >= 97 AND asked >= 3
 CREATE OR REPLACE VIEW analytics_v_cards_too_hard AS
 SELECT * FROM analytics_v_card_difficulty WHERE correct_pct <= 35 AND asked >= 30 ORDER BY correct_pct;
 
--- which wrong answer players choose, per card: a distractor that wins more than chance is a sign the card is unclear.
--- The share is of ALL wrong answers for the card: the per-card total is counted before the display threshold
--- (HAVING count(*) >= 5) drops the rare distractors, or their answers would vanish from the denominator too
--- and the retained distractors' shares would add up past what they are.
+-- which wrong answer players choose, per card: a distractor that wins more than chance is a sign the card is unclear
 CREATE OR REPLACE VIEW analytics_v_card_distractors AS
 WITH rows AS (
   SELECT e.install_id, row_.value AS r FROM analytics_events e, LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.props -> 'rows') = 'array' THEN e.props -> 'rows' ELSE '[]'::jsonb END) AS row_(value)
-  WHERE e.name = 'run_cards'),
-wrong AS (
-  SELECT r ->> 0 AS card_id, (r ->> 5)::int AS wrong_answer_index, count(*) AS times_chosen
-  FROM rows WHERE (r ->> 1)::int = 0 AND (r ->> 5)::int >= 0 GROUP BY 1, 2),
-totals AS (SELECT card_id, sum(times_chosen) AS all_wrong FROM wrong GROUP BY 1)
-SELECT w.card_id, w.wrong_answer_index, w.times_chosen,
-       analytics_pct(w.times_chosen, t.all_wrong) AS share_of_wrong_answers_pct
-FROM wrong w JOIN totals t USING (card_id) WHERE w.times_chosen >= 5 ORDER BY w.card_id, w.times_chosen DESC;
+  WHERE e.name = 'run_cards')
+SELECT r ->> 0 AS card_id, (r ->> 5)::int AS wrong_answer_index, count(*) AS times_chosen,
+       analytics_pct(count(*), sum(count(*)) OVER (PARTITION BY r ->> 0)) AS share_of_wrong_answers_pct
+FROM rows WHERE (r ->> 1)::int = 0 AND (r ->> 5)::int >= 0 GROUP BY 1, 2 HAVING count(*) >= 5 ORDER BY card_id, times_chosen DESC;
 
 -- do players favour a lane regardless of the answer? (the correct lane is random, so the share should be even)
 CREATE OR REPLACE VIEW analytics_v_lane_bias AS
@@ -4020,16 +3983,16 @@ FROM analytics_events WHERE name IN ('data_action', 'keybinding_changed') GROUP 
 CREATE OR REPLACE VIEW analytics_v_paywall AS
 WITH v AS (SELECT coalesce(props ->> 'trigger', '') AS trigger, coalesce(props ->> 'variant', '') AS variant, count(*) AS views, count(DISTINCT install_id) AS viewers
            FROM analytics_events WHERE name = 'paywall_viewed' GROUP BY 1, 2),
-a AS (SELECT coalesce(props ->> 'trigger', '') AS trigger, coalesce(props ->> 'variant', '') AS variant,
+a AS (SELECT coalesce(props ->> 'trigger', '') AS trigger,
              count(DISTINCT install_id) FILTER (WHERE props ->> 'action' = 'plan_selected') AS chose_plan,
              count(DISTINCT install_id) FILTER (WHERE props ->> 'action' = 'purchase_started') AS started,
              count(DISTINCT install_id) FILTER (WHERE props ->> 'action' = 'purchased') AS bought,
              count(DISTINCT install_id) FILTER (WHERE props ->> 'action' = 'cancelled') AS cancelled,
              count(DISTINCT install_id) FILTER (WHERE props ->> 'action' = 'failed') AS failed,
              count(DISTINCT install_id) FILTER (WHERE props ->> 'action' IN ('code_ok', 'restore_ok')) AS redeemed_or_restored
-      FROM analytics_events WHERE name = 'paywall_action' GROUP BY 1, 2)
+      FROM analytics_events WHERE name = 'paywall_action' GROUP BY 1)
 SELECT v.trigger, v.variant, v.views, v.viewers, a.chose_plan, a.started, a.bought, analytics_pct(a.bought, v.viewers) AS buy_pct_of_viewers, a.cancelled, a.failed, a.redeemed_or_restored
-FROM v LEFT JOIN a USING (trigger, variant) ORDER BY v.views DESC;
+FROM v LEFT JOIN a USING (trigger) ORDER BY v.views DESC;
 
 -- Language Dash Pro: purchases by plan and currency, with the revenue before the store's cut (a trial that did not convert is not counted: the store tells you that)
 CREATE OR REPLACE VIEW analytics_v_pro_revenue AS
@@ -4100,17 +4063,10 @@ SELECT coalesce(e.props ->> 'fingerprint', left(e.props ->> 'message', 40)) AS f
        count(*) FILTER (WHERE analytics_bool(e.props, 'in_run')) AS during_runs
 FROM analytics_events e LEFT JOIN analytics_sessions s ON s.session_id = e.session_id WHERE e.name = 'error' GROUP BY 1, 2, 3 ORDER BY installs DESC, occurrences DESC;
 
--- how stable each version is: share of sessions with no error. Only sessions that sent a summary can be
--- judged: one that never sent one (the app was killed or crashed before the hide-time summary) has no
--- error count at all, and counting it as clean would flatter the number exactly where it hurts. Those
--- sessions are reported separately as unknown, and the percentage is over the judged sessions only.
+-- how stable each version is: share of sessions with no error
 CREATE OR REPLACE VIEW analytics_v_crash_free AS
-SELECT coalesce(version, '') AS version, count(*) AS sessions,
-       count(*) FILTER (WHERE has_summary) AS known_sessions,
-       count(*) FILTER (WHERE NOT has_summary) AS unknown_sessions,
-       count(*) FILTER (WHERE has_summary AND coalesce(errors, 0) = 0) AS clean_sessions,
-       analytics_pct(count(*) FILTER (WHERE has_summary AND coalesce(errors, 0) = 0), count(*) FILTER (WHERE has_summary)) AS crash_free_sessions_pct,
-       count(DISTINCT install_id) AS installs
+SELECT coalesce(version, '') AS version, count(*) AS sessions, count(*) FILTER (WHERE coalesce(errors, 0) = 0) AS clean_sessions,
+       analytics_pct(count(*) FILTER (WHERE coalesce(errors, 0) = 0), count(*)) AS crash_free_sessions_pct, count(DISTINCT install_id) AS installs
 FROM analytics_v_session_summary GROUP BY 1 ORDER BY min(started_at) DESC;
 
 CREATE OR REPLACE VIEW analytics_v_reliability_other AS
@@ -4209,7 +4165,7 @@ BEGIN
 END $$;
 
 -- ===================================================================================================================
--- MEMBER GATE (generated: 37 tables). A RESTRICTIVE policy is ANDed with every other policy, so a signed-in
+-- MEMBER GATE (generated: 38 tables). A RESTRICTIVE policy is ANDed with every other policy, so a signed-in
 -- non-member sees and writes nothing, whatever the template's own policies say. service_role and the table owner bypass RLS.
 -- ===================================================================================================================
 
@@ -4297,9 +4253,6 @@ CREATE POLICY ld_member_gate ON language_dash.group_join_requests AS RESTRICTIVE
 DROP POLICY IF EXISTS ld_member_gate ON language_dash.pro_entitlements;
 CREATE POLICY ld_member_gate ON language_dash.pro_entitlements AS RESTRICTIVE FOR ALL TO authenticated
   USING ((SELECT language_dash.is_member())) WITH CHECK ((SELECT language_dash.is_member()));
-DROP POLICY IF EXISTS ld_member_gate ON language_dash.pro_grants;
-CREATE POLICY ld_member_gate ON language_dash.pro_grants AS RESTRICTIVE FOR ALL TO authenticated
-  USING ((SELECT language_dash.is_member())) WITH CHECK ((SELECT language_dash.is_member()));
 DROP POLICY IF EXISTS ld_member_gate ON language_dash.pro_items;
 CREATE POLICY ld_member_gate ON language_dash.pro_items AS RESTRICTIVE FOR ALL TO authenticated
   USING ((SELECT language_dash.is_member())) WITH CHECK ((SELECT language_dash.is_member()));
@@ -4324,16 +4277,19 @@ CREATE POLICY ld_member_gate ON language_dash.apple_tokens AS RESTRICTIVE FOR AL
 DROP POLICY IF EXISTS ld_member_gate ON language_dash.pro_store_purchases;
 CREATE POLICY ld_member_gate ON language_dash.pro_store_purchases AS RESTRICTIVE FOR ALL TO authenticated
   USING ((SELECT language_dash.is_member())) WITH CHECK ((SELECT language_dash.is_member()));
+DROP POLICY IF EXISTS ld_member_gate ON language_dash.referral_codes;
+CREATE POLICY ld_member_gate ON language_dash.referral_codes AS RESTRICTIVE FOR ALL TO authenticated
+  USING ((SELECT language_dash.is_member())) WITH CHECK ((SELECT language_dash.is_member()));
+DROP POLICY IF EXISTS ld_member_gate ON language_dash.referrals;
+CREATE POLICY ld_member_gate ON language_dash.referrals AS RESTRICTIVE FOR ALL TO authenticated
+  USING ((SELECT language_dash.is_member())) WITH CHECK ((SELECT language_dash.is_member()));
 
 -- ===================================================================================================================
--- MEMBER DATA WIPE (generated from the table classification: 36 tables, children before parents)
+-- MEMBER DATA WIPE (generated from the table classification: 37 tables, children before parents)
 -- ===================================================================================================================
 
 -- Removes every Language Dash row that belongs to p_user, then the membership. NEVER touches auth.users (the shared sign-in).
 -- Used by delete_my_ld_data() for the caller, and by the edge function (service role) just before it removes the sign-in.
--- Two tables are deliberately NOT wiped here (keepOnPurge in the classification): apple_tokens (a later sign-in removal
--- still needs the token to revoke the Apple login) and pro_trials (the once-per-account trial marker must not reset).
--- pro_forget_user removes both when the sign-in itself is removed.
 CREATE OR REPLACE FUNCTION language_dash.purge_user_data(p_user uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 DECLARE n integer; counts jsonb := '{}'::jsonb;
@@ -4345,6 +4301,8 @@ BEGIN
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('activity_events', n);
   DELETE FROM language_dash.app_feedback WHERE user_id = p_user;
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('app_feedback', n);
+  DELETE FROM language_dash.apple_tokens WHERE user_id = p_user;
+  GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('apple_tokens', n);
   DELETE FROM language_dash.buddy_listings WHERE user_id = p_user;
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('buddy_listings', n);
   DELETE FROM language_dash.card_reports WHERE reporter_id = p_user;
@@ -4377,8 +4335,6 @@ BEGIN
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('pro_attempts', n);
   DELETE FROM language_dash.pro_entitlements WHERE user_id = p_user;
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('pro_entitlements', n);
-  DELETE FROM language_dash.pro_grants WHERE user_id = p_user;
-  GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('pro_grants', n);
   DELETE FROM language_dash.pro_items WHERE user_id = p_user;
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('pro_items', n);
   DELETE FROM language_dash.pro_library WHERE user_id = p_user;
@@ -4389,12 +4345,18 @@ BEGIN
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('pro_store_purchases', n);
   DELETE FROM language_dash.pro_stripe_customers WHERE user_id = p_user;
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('pro_stripe_customers', n);
+  DELETE FROM language_dash.pro_trials WHERE user_id = p_user;
+  GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('pro_trials', n);
   DELETE FROM language_dash.ranked_reports WHERE user_id = p_user;
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('ranked_reports', n);
   DELETE FROM language_dash.ranked_matches WHERE host_id = p_user OR guest_id = p_user;
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('ranked_matches', n);
   DELETE FROM language_dash.ranked_queue WHERE user_id = p_user;
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('ranked_queue', n);
+  DELETE FROM language_dash.referral_codes WHERE user_id = p_user;
+  GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('referral_codes', n);
+  DELETE FROM language_dash.referrals WHERE referred_user_id = p_user OR referrer_user_id = p_user;
+  GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('referrals', n);
   UPDATE language_dash.schools SET created_by = NULL WHERE created_by = p_user;
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('schools.created_by', n);
   DELETE FROM language_dash.scores WHERE user_id = p_user;
@@ -4414,15 +4376,13 @@ END $$;
 
 -- "Delete my Language Dash account": the caller's Language Dash data and membership only. Works for a non-member too (it
 -- clears anything a payment webhook may have recorded before they joined). A subscription that is still billing must be
--- cancelled first, exactly as the template's delete_my_account required. "Still billing" is the cancelled_at marker,
--- not the paid time left in until: once the subscription is cancelled (in the app, which records it, or in Stripe's
--- portal, which the webhook records) nothing more will be charged, and deletion may proceed while the paid time runs on.
+-- cancelled first, exactly as the template's delete_my_account required.
 CREATE OR REPLACE FUNCTION language_dash.delete_my_ld_data() RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 DECLARE me uuid := auth.uid();
 BEGIN
   IF me IS NULL THEN RAISE EXCEPTION 'not_signed_in' USING ERRCODE = '28000'; END IF;
-  IF EXISTS (SELECT 1 FROM language_dash.pro_entitlements WHERE user_id = me AND source = 'stripe' AND plan IN ('monthly', 'yearly', 'pass3m') AND until > now() AND cancelled_at IS NULL) THEN
+  IF EXISTS (SELECT 1 FROM language_dash.pro_entitlements WHERE user_id = me AND source = 'stripe' AND plan IN ('monthly', 'yearly', 'pass3m') AND until > now()) THEN
     RAISE EXCEPTION 'subscription_still_billing' USING ERRCODE = '55000',
       HINT = 'Cancel the subscription first (Settings, Language Dash Pro, Manage subscription), then delete your Language Dash data.';
   END IF;
@@ -4459,11 +4419,11 @@ DECLARE
   fn text;
   -- the functions the signed-in app calls (and the helpers its row-security rules use)
   signed_in text[] := ARRAY[
-    'cancel_group_request', 'can_see_activity', 'can_see_post', 'cohort_create', 'cohort_join', 'cohort_kick', 'cohort_leave',
+    'cancel_group_request', 'can_see_activity', 'can_see_post', 'claim_referral', 'cohort_create', 'cohort_join', 'cohort_kick', 'cohort_leave',
     'cohort_search', 'cohort_set_role', 'cohort_war_standings', 'create_group', 'delete_my_ld_data', 'is_member', 'join_language_dash', 'my_membership', 'discover_groups',
     'find_buddies', 'force_save', 'get_feed', 'get_my_pro', 'get_shared_deck', 'give_kudos', 'group_goal_status',
     'group_leaderboard', 'group_requests', 'has_block_between', 'is_group_member', 'join_group', 'join_public_group',
-    'leave_group', 'my_buddy_listing', 'my_cohort', 'my_groups', 'my_recent_kudos', 'publish_deck', 'push_save',
+    'leave_group', 'my_buddy_listing', 'my_cohort', 'my_groups', 'my_recent_kudos', 'my_referral', 'publish_deck', 'push_save',
     'ranked_cancel', 'ranked_find_match', 'ranked_my_stats', 'ranked_poll_match', 'ranked_report', 'ranked_settle_stale',
     'ranked_top', 'redeem_pro_code', 'remove_buddy_listing', 'remove_kudos', 'report_content', 'report_diagnostic',
     'report_study', 'resolve_group_request', 'restore_backup_save', 'school_standings', 'season_standing',

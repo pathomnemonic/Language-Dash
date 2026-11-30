@@ -117,24 +117,24 @@ classification does not list, a table without RLS, or a signed-in function that 
 
 | Measure | Count |
 | --- | --- |
-| Template statements read (schema, policies, cohorts, discovery, pro, analytics, analytics_views, lockdown) | 567 |
-| Statements carried over | 564 |
+| Template statements read (schema, policies, cohorts, discovery, pro, referral, analytics, analytics_views, lockdown) | 573 |
+| Statements carried over | 570 |
 | Statements removed (delete_my_account and its REVOKE/GRANT) | 3 |
-| Statements in the migration (incl. wrapper, membership layer, gate, wipe, role grants) | 666 |
-| `SET search_path = public[, auth]` pins rewritten to `language_dash, pg_temp` | 91 |
+| Statements in the migration (incl. wrapper, membership layer, gate, wipe, role grants) | 674 |
+| `SET search_path = public[, auth]` pins rewritten to `language_dash, pg_temp` | 92 |
 | Functions that had NO pin and got one (would have run on the caller's search_path) | 9 |
 | `public.` qualifications rewritten to `language_dash.` | 4 |
 | `'public'` catalog literals / `IN SCHEMA public` rewritten | 4 |
 | Foreign keys `auth.users(id)` retargeted to `language_dash.members(user_id)` | 31 |
-| Membership checks injected: plpgsql functions / SQL functions | 36 / 16 |
-| `ld_member_gate` restrictive policies added | 37 |
+| Membership checks injected: plpgsql functions / SQL functions | 38 / 16 |
+| `ld_member_gate` restrictive policies added | 38 |
 | DO blocks recognised and translated | 5 |
-| Tables created (template + members) | 46 |
-| Views created | 127 |
+| Tables created (template + members) | 47 |
+| Views created | 128 |
 | Functions created (template + membership layer) | 105 |
-| Migration size (lines) | 4549 |
+| Migration size (lines) | 4509 |
 
-Statement kinds read from the template: ALTER_DEFAULT_PRIVILEGES 1, ALTER_TABLE 57, CREATE_FUNCTION 101, CREATE_INDEX 31, CREATE_POLICY 28, CREATE_TABLE 45, CREATE_TRIGGER 5, CREATE_VIEW 127, DELETE 1, DO 5, DROP_FUNCTION 4, DROP_POLICY 28, DROP_TRIGGER 6, GRANT 62, REVOKE 66.
+Statement kinds read from the template: ALTER_DEFAULT_PRIVILEGES 1, ALTER_TABLE 56, CREATE_FUNCTION 102, CREATE_INDEX 31, CREATE_POLICY 28, CREATE_TABLE 46, CREATE_TRIGGER 5, CREATE_VIEW 128, DELETE 1, DO 5, DROP_FUNCTION 4, DROP_POLICY 28, DROP_TRIGGER 6, GRANT 64, REVOKE 68.
 
 Removed: function delete_my_account(); REVOKE on delete_my_account(); GRANT on delete_my_account().
 
@@ -172,17 +172,18 @@ Removed: function delete_my_account(); REVOKE on delete_my_account(); GRANT on d
 | `buddy_listings` | member | yes | user_id | discovery |
 | `group_join_requests` | member | yes | user_id | discovery |
 | `pro_entitlements` | member | yes | user_id | pro |
-| `pro_grants` | member | yes | user_id | pro |
 | `pro_items` | member | yes | user_id | pro |
 | `pro_codes` | internal | no | - | pro |
 | `pro_redemptions` | member | yes | user_id | pro |
 | `pro_attempts` | member | yes | user_id | pro |
 | `pro_library` | member | yes | user_id | pro |
-| `pro_trials` | member | yes | kept (removed by pro_forget_user with the sign-in) | pro |
+| `pro_trials` | member | yes | user_id | pro |
 | `pro_stripe_customers` | member | yes | user_id | pro |
 | `pro_stripe_events` | internal | no | - | pro |
-| `apple_tokens` | member | yes | kept (removed by pro_forget_user with the sign-in) | pro |
+| `apple_tokens` | member | yes | user_id | pro |
 | `pro_store_purchases` | member | yes | user_id | pro |
+| `referral_codes` | member | yes | user_id | referral |
+| `referrals` | member | yes | referred_user_id, referrer_user_id | referral |
 | `analytics_installs` | anon | no | - | analytics |
 | `analytics_sessions` | anon | no | - | analytics |
 | `analytics_events` | anon | no | - | analytics |
@@ -196,6 +197,7 @@ Classes: **member** = member data: restrictive ld_member_gate policy + wiped by 
 - 2 x public leaderboard read model (security_invoker; anon may SELECT; signed-in non-members see nothing): `leaderboard_best`, `leaderboard_alltime`
 - 2 x owner-only inbox view (no client privileges): `moderation_queue`, `feedback_inbox`
 - 6 x owner-only Pro view (no client privileges)
+- 1 x owner-only referral view (no client privileges): `referral_v_list`
 - 117 x owner-only analytics view (no client privileges)
 
 ### Function classification and gate decision
@@ -203,6 +205,7 @@ Classes: **member** = member data: restrictive ld_member_gate policy + wiped by 
 | Function | Language | Security definer | Gate | Reason | Pin |
 | --- | --- | --- | --- | --- | --- |
 | `cancel_group_request` | sql | yes | SELECT require_member() | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
+| `claim_referral` | plpgsql | yes | IF NOT is_member() RAISE | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
 | `cohort_create` | plpgsql | yes | IF NOT is_member() RAISE | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
 | `cohort_join` | plpgsql | yes | IF NOT is_member() RAISE | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
 | `cohort_kick` | plpgsql | yes | IF NOT is_member() RAISE | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
@@ -228,6 +231,7 @@ Classes: **member** = member data: restrictive ld_member_gate policy + wiped by 
 | `my_cohort` | plpgsql | yes | IF NOT is_member() RAISE | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
 | `my_groups` | sql | yes | SELECT require_member() | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
 | `my_recent_kudos` | sql | yes | SELECT require_member() | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
+| `my_referral` | plpgsql | yes | IF NOT is_member() RAISE | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
 | `publish_deck` | plpgsql | yes | IF NOT is_member() RAISE | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
 | `push_save` | plpgsql | yes | IF NOT is_member() RAISE | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
 | `ranked_cancel` | sql | yes | SELECT require_member() | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
@@ -290,13 +294,11 @@ Classes: **member** = member data: restrictive ld_member_gate policy + wiped by 
 | `pro_is_guest` | sql | no | none | trigger or internal helper, not callable by app roles | rewritten |
 | `pro_link_customer` | sql | yes | none | service role / owner only: acts on an explicit user id, never creates membership | rewritten |
 | `pro_make_code` | plpgsql | yes | none | service role / owner only: acts on an explicit user id, never creates membership | rewritten |
-| `pro_revoke` | plpgsql | yes | none | service role / owner only: acts on an explicit user id, never creates membership | rewritten |
+| `pro_revoke` | sql | yes | none | service role / owner only: acts on an explicit user id, never creates membership | rewritten |
 | `pro_revoke_item` | sql | yes | none | service role / owner only: acts on an explicit user id, never creates membership | rewritten |
 | `pro_revoke_library` | sql | yes | none | service role / owner only: acts on an explicit user id, never creates membership | rewritten |
-| `pro_revoke_plan` | plpgsql | yes | none | service role / owner only: acts on an explicit user id, never creates membership | rewritten |
-| `pro_set_billing_cancelled` | sql | yes | none | service role / owner only: acts on an explicit user id, never creates membership | rewritten |
+| `pro_revoke_plan` | sql | yes | none | service role / owner only: acts on an explicit user id, never creates membership | rewritten |
 | `pro_store_claim` | plpgsql | yes | none | service role / owner only: acts on an explicit user id, never creates membership | rewritten |
-| `pro_sync_entitlement` | plpgsql | yes | none | service role / owner only: acts on an explicit user id, never creates membership | rewritten |
 | `pro_user_customer` | sql | yes | none | service role / owner only: acts on an explicit user id, never creates membership | rewritten |
 | `purge_user_data` | plpgsql/sql | yes | none | membership layer: same wipe for a given user id (edge function, service role) before it removes the sign-in | hand-written |
 | `ranked_apply` | plpgsql | yes | none | trigger or internal helper, not callable by app roles | rewritten |

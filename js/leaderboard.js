@@ -1462,6 +1462,24 @@ var leaderboard = {
     });
   },
 
+  /** My referral code and how it is doing (database/referral.sql). Resolves to {ok, code, joined, earned_days} or {ok: false, error}. */
+  myReferral: function () {
+    return leaderboard._rpc('my_referral', {}).then(function (r) {
+      if (!r.success) return { ok: false, error: r.error || 'Could not load your referral code.' };
+      var d = r.data;
+      return d && typeof d === 'object' && !Array.isArray(d) ? d : { ok: false, error: 'Could not load your referral code.' };
+    });
+  },
+
+  /** Claim a friend's referral code: both sides get 30 days of Pro. Resolves to {ok, days, until} or {ok: false, error}. */
+  claimReferral: function (code) {
+    return leaderboard._rpc('claim_referral', { p_code: String(code || '').slice(0, 40) }).then(function (r) {
+      if (!r.success) return { ok: false, error: r.error || 'Could not claim that code.' };
+      var d = r.data;
+      return d && typeof d === 'object' && !Array.isArray(d) ? d : { ok: false, error: 'Could not claim that code.' };
+    });
+  },
+
   // ===== TOURNAMENT STANDING =====
 
   /** The player's rank among everyone who scored this season, or null. */

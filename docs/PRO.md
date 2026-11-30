@@ -191,6 +191,22 @@ replacing it. Codes can have an end date.
 `SELECT * FROM pro_v_redemptions;` (which account used which code, and when).
 
 
+## Referrals
+
+Every signed-in player has one referral code (12 hex characters). Share links carry it, and when a new player
+signs up through the link and their account claims it, **both** sides get 30 days of Pro free (source
+`referral`), added to whatever Pro they already have. There is no cap: every friend who joins earns the sharer
+another month. A player can only be the referred side once, and never through their own code.
+
+The player's code, how many friends have joined, and a box to enter a friend's code live under the redeem code
+at the bottom of Settings → About & help. A claim from a share link happens by itself when the new account first
+syncs its Pro state. Guests get nothing: a referral belongs to an account with a login, like a redeem code, and
+the same ten-wrong-guesses-an-hour limit applies.
+
+**Seeing what happened.** In the SQL editor: `SELECT * FROM referral_v_list;` (who joined through whom, and
+when). The code lives in `database/referral.sql` (`referral_codes`, `referrals`, `my_referral`,
+`claim_referral`); deleting an account removes its code and both sides of its referrals.
+
 ## Safety updates (read before going live)
 
 After updating the code, apply the `language_dash` migration (it ends with the lockdown grants and the audit, which must return no rows) and redeploy `ld-pro-checkout` and `ld-stripe-webhook`. In Stripe add the webhook events `checkout.session.async_payment_succeeded`, `charge.dispute.created`, `charge.dispute.updated` and `charge.dispute.closed` to the existing ones. See `docs/SECURITY.md` for the full checklist.
