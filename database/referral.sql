@@ -33,7 +33,7 @@ REVOKE ALL ON referral_codes, referrals FROM PUBLIC, anon, authenticated;
 -- The code is made on the first call and never changes. joined counts the friends who joined through it;
 -- earned_days is 30 for each of them (the month of Pro each join granted).
 CREATE OR REPLACE FUNCTION my_referral() RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 DECLARE me uuid := auth.uid(); my_code text; j integer; i integer;
 BEGIN
   IF me IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'Sign in first.'); END IF;
@@ -61,7 +61,7 @@ END $$;
 -- Claim a friend's referral code: { ok, days, until } or { ok: false, error }. Both sides get 30 days of Pro.
 -- Ten wrong guesses an hour is the limit (the same pro_attempts guard as redeem_pro_code).
 CREATE OR REPLACE FUNCTION claim_referral(p_code text) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 DECLARE
   me uuid := auth.uid();
   clean_code text;
@@ -100,7 +100,7 @@ END $$;
 -- (The same function as in pro.sql, with the referral rows added: the player's own code, and every referral
 -- where they were either side.)
 CREATE OR REPLACE FUNCTION pro_forget_user(p_user uuid) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 BEGIN
   DELETE FROM pro_entitlements WHERE user_id = p_user;
   DELETE FROM pro_items WHERE user_id = p_user;

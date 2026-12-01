@@ -550,9 +550,9 @@ function pinFunction(stmt, f, counters) {
       if (up(t) === 'TO') continue;
       values.push(t.text.toLowerCase());
     }
-    const ok = new Set(['public', 'auth', 'pg_temp', 'pg_catalog']);
+    const ok = new Set(['public', 'auth', 'pg_temp', 'pg_catalog', SCHEMA]);
     const bad = values.filter((v) => !ok.has(v));
-    if (!values.length || bad.length) fail(stmt, 'function ' + f.name + ' pins search_path to "' + values.join(', ') + '": only public, auth, pg_temp and pg_catalog can be translated safely');
+    if (!values.length || bad.length) fail(stmt, 'function ' + f.name + ' pins search_path to "' + values.join(', ') + '": only public, auth, pg_temp, pg_catalog and ' + SCHEMA + ' (already translated) can be translated safely');
     const from = startC.i;
     const to = f.code[endCodeIdx].i;
     toks.splice(from, to - from + 1, { type: 'word', text: PIN });

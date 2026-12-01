@@ -48,6 +48,9 @@ beforeAll(async () => {
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated;
     INSERT INTO auth.users VALUES ('${U}'), ('${V}');
   `);
+  // pro.sql creates everything in the language_dash schema (qualified names, language_dash function pins):
+  // the schema must exist first, and unqualified test queries below resolve there before public.
+  await db.exec(`CREATE SCHEMA language_dash; GRANT USAGE ON SCHEMA language_dash TO anon, authenticated; SET search_path = language_dash, public;`);
   await db.exec(readFileSync('database/pro.sql', 'utf8'));
   await db.exec(readFileSync('database/lockdown.sql', 'utf8'));
 }, 60000);
