@@ -132,7 +132,7 @@ classification does not list, a table without RLS, or a signed-in function that 
 | Tables created (template + members) | 48 |
 | Views created | 128 |
 | Functions created (template + membership layer) | 107 |
-| Migration size (lines) | 4704 |
+| Migration size (lines) | 4705 |
 
 Statement kinds read from the template: ALTER_DEFAULT_PRIVILEGES 2, ALTER_TABLE 59, CREATE_FUNCTION 104, CREATE_INDEX 32, CREATE_POLICY 28, CREATE_SCHEMA 1, CREATE_TABLE 47, CREATE_TRIGGER 5, CREATE_VIEW 128, DELETE 1, DO 5, DROP_FUNCTION 4, DROP_POLICY 28, DROP_TRIGGER 6, GRANT 64, REVOKE 71.
 

@@ -2,7 +2,7 @@
 -- Language Dash in a SHARED Supabase project: everything lives in the schema "language_dash". Nothing is created in "public".
 --
 -- GENERATED FILE - do not edit by hand. Regenerate with:   node tools/ld-migrate/generate.mjs
--- Source: database/*.sql (schema.sql=9140cf82766417b6 policies.sql=db83550c982944b2 cohorts.sql=7e178c2d63f078e4 discovery.sql=bca2b4a571e153a5 pro.sql=3debf994633c7d36 referral.sql=c0fe6ac41dc3b841 analytics.sql=9e9eaf91481ab26b analytics_views.sql=0eb8c754b59acfa1 lockdown.sql=30eff51387324cce audit.sql=fb50918c84af460c)
+-- Source: database/*.sql (schema.sql=9140cf82766417b6 policies.sql=db83550c982944b2 cohorts.sql=7e178c2d63f078e4 discovery.sql=bca2b4a571e153a5 pro.sql=3debf994633c7d36 referral.sql=7f23a2cea156cb53 analytics.sql=9e9eaf91481ab26b analytics_views.sql=0eb8c754b59acfa1 lockdown.sql=30eff51387324cce audit.sql=fb50918c84af460c)
 -- How it works and how to verify it: docs/SHARED-PROJECT-MIGRATION.md
 --
 -- Safe to run more than once. Runs in ONE transaction; the guard below aborts if search_path did not take effect, so a
@@ -3036,6 +3036,7 @@ CREATE OR REPLACE FUNCTION pro_forget_user(p_user uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 BEGIN
   DELETE FROM pro_entitlements WHERE user_id = p_user;
+  DELETE FROM pro_grants WHERE user_id = p_user;
   DELETE FROM pro_items WHERE user_id = p_user;
   DELETE FROM pro_library WHERE user_id = p_user;
   DELETE FROM pro_trials WHERE user_id = p_user;
