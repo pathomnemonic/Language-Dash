@@ -1,3 +1,6 @@
+-- The schema itself: nothing else in database/ creates it, and every object in this file is qualified with it.
+CREATE SCHEMA IF NOT EXISTS language_dash;
+
 -- ================================================================
 -- Language Dash Pro: who has it, and the codes that grant it. Safe to run again.
 --

@@ -1,5 +1,6 @@
 -- ================================================================
 -- Audit: run this in the Supabase SQL editor on your LIVE project. It should return NO ROWS.
+-- It scans both schemas the app owns: public, and language_dash (where pro.sql puts the Pro layer).
 -- Every row it returns is a way for a player (or anyone with the public app key) to reach something they should not.
 -- Fix by running the database files in order, with lockdown.sql last (see README), then run this again.
 -- ================================================================
@@ -19,13 +20,13 @@ WITH
   fns AS (
     SELECT p.oid, p.proname AS name, p.oid::regprocedure::text AS sig, p.prosecdef, p.proconfig
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-    WHERE n.nspname = 'public' AND p.prokind IN ('f', 'p')
+    WHERE (n.nspname = 'public' OR n.nspname = 'language_dash') AND p.prokind IN ('f', 'p')
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')  -- (not part of an extension)
   ),
   rels AS (
     SELECT c.oid, c.relname AS name, c.relkind, c.relrowsecurity
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'm', 'p')
+    WHERE (n.nspname = 'public' OR n.nspname = 'language_dash') AND c.relkind IN ('r', 'v', 'm', 'p')
   )
 SELECT 'function a signed-out visitor can call' AS problem, sig AS what FROM fns
   WHERE has_function_privilege('anon', oid, 'EXECUTE') AND name NOT IN (SELECT name FROM open_to_all)

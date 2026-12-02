@@ -11,8 +11,10 @@
 -- else is open. Adding a function the app should call means adding its name to the list below (and to that test).
 -- ================================================================
 
--- Anything created from now on starts closed.
+-- Anything created from now on starts closed. (The Pro layer lives in the language_dash schema — pro.sql — so both
+-- schemas are locked down here; the loops below cover each of them.)
 ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA language_dash REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
 
 DO $lock$
 DECLARE
@@ -36,7 +38,7 @@ DECLARE
 BEGIN
   FOR r IN SELECT p.oid::regprocedure AS sig, p.proname AS name
            FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-           WHERE n.nspname = 'public' AND p.prokind IN ('f', 'p') LOOP
+           WHERE (n.nspname = 'public' OR n.nspname = 'language_dash') AND p.prokind IN ('f', 'p') LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', r.sig);
     IF r.name = ANY (signed_in) THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', r.sig);
@@ -56,7 +58,7 @@ DECLARE
 BEGIN
   FOR r IN SELECT c.oid::regclass AS rel, c.relname AS name
            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-           WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'm', 'p') LOOP
+           WHERE (n.nspname = 'public' OR n.nspname = 'language_dash') AND c.relkind IN ('r', 'v', 'm', 'p') LOOP
     EXECUTE format('REVOKE ALL ON %s FROM PUBLIC, anon, authenticated', r.rel);
   END LOOP;
 END

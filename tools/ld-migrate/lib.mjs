@@ -354,6 +354,13 @@ export function classify(stmt) {
     let obj = w[k];
     if (obj === 'MATERIALIZED' && w[k + 1] === 'VIEW') { obj = 'MATVIEW'; k++; }
     if (obj === 'EVENT') reject('EVENT');
+    if (obj === 'SCHEMA') {
+      // pro.sql creates the language_dash schema it qualifies everything with. The migration creates that same
+      // schema in its own header, so the statement is accepted here and not carried over (see convertSource).
+      const nm = nameAt(code, w[k + 1] === 'IF' ? k + 4 : k + 1);
+      if (!nm || nm.name.toLowerCase() !== SCHEMA) fail(stmt, 'CREATE SCHEMA for a schema other than ' + SCHEMA + ' is not supported');
+      return { kind: 'CREATE_SCHEMA', name: SCHEMA };
+    }
     if (REJECT_WORDS[obj] && !['LANGUAGE'].includes(obj)) reject(obj);
     if (obj === 'LANGUAGE') reject('LANGUAGE');
     if (!['TABLE', 'INDEX', 'VIEW', 'MATVIEW', 'FUNCTION', 'PROCEDURE', 'TRIGGER', 'POLICY', 'SEQUENCE', 'TYPE', 'DOMAIN'].includes(obj)) {
@@ -794,6 +801,14 @@ export function convertSource(file, text, ctx) {
         out.push('-- (' + removedHit + '() is NOT carried over: ' + REMOVED_FUNCTIONS[removedHit] + '.)\n');
         pendingRemovalNote = true;
       }
+      continue;
+    }
+
+    if (info.kind === 'CREATE_SCHEMA') {
+      // the migration header creates language_dash itself; the template statement is not carried over
+      ctx.counters.removed++;
+      ctx.removed.push({ what: 'CREATE SCHEMA ' + SCHEMA + ' (created by the migration header)', file });
+      out.push('-- (CREATE SCHEMA ' + SCHEMA + ' is not carried over: the migration creates the schema in its header.)\n');
       continue;
     }
 

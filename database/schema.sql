@@ -929,14 +929,16 @@ BEGIN
   END IF;
   -- A subscription that is still billing must be cancelled first, or it would go on charging an account that no longer
   -- exists. (The website's delete button does that through the payment function and deletes the account itself.)
-  IF to_regclass('public.pro_entitlements') IS NOT NULL THEN
-    IF EXISTS (SELECT 1 FROM pro_entitlements WHERE user_id = uid AND source = 'stripe' AND plan IN ('monthly', 'yearly', 'pass3m') AND until > now()) THEN
+  -- The Pro layer lives in the language_dash schema (pro.sql), so the check and the clean-up point there — the same
+  -- shape the shared project uses in its per-app account-deletion function, including its cancelled_at guard.
+  IF to_regclass('language_dash.pro_entitlements') IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM language_dash.pro_entitlements WHERE user_id = uid AND source = 'stripe' AND plan IN ('monthly', 'yearly', 'pass3m') AND until > now() AND cancelled_at IS NULL) THEN
       RAISE EXCEPTION 'You have a subscription that is still billing. Cancel it first (Settings, Language Dash Pro, Manage subscription), then delete your account.';
     END IF;
   END IF;
   -- their payment records go too (those tables do not cascade from the login)
-  IF to_regprocedure('public.pro_forget_user(uuid)') IS NOT NULL THEN
-    EXECUTE 'SELECT public.pro_forget_user($1)' USING uid;
+  IF to_regprocedure('language_dash.pro_forget_user(uuid)') IS NOT NULL THEN
+    EXECUTE 'SELECT language_dash.pro_forget_user($1)' USING uid;
   END IF;
   DELETE FROM auth.users WHERE id = uid;
 END;

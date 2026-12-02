@@ -340,6 +340,11 @@ describe('the real templates', () => {
     const f = files();
     expect(f.lockdown).toContain("'delete_my_account'");
     expect(f.lockdown).not.toContain('delete_my_ld_data');
-    expect(f.schema).not.toContain('language_dash');
+    // schema.sql names no membership function; it may name the language_dash schema inside delete_my_account,
+    // whose subscription guard has to reach the Pro tables pro.sql puts there (the generator drops that
+    // function from the migration either way, so the translation is unaffected).
+    expect(f.schema).not.toContain('delete_my_ld_data');
+    expect(f.schema).not.toContain('is_member');
+    expect(f.schema).not.toContain('join_language_dash');
   });
 });
