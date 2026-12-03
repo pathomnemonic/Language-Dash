@@ -32,7 +32,7 @@ workflows:
       - name: Create the iOS project
         script: |
           npm i --no-save @capacitor/ios @capacitor-community/apple-sign-in   # the native "Sign in with Apple" sheet (iOS only; js/applenative.js)
-          npx cap add ios
+          if [ ! -d ios ]; then npx cap add ios; fi
           npx cap sync ios
           npx capacitor-assets generate --ios
       - name: App icons without an alpha channel (App Store Connect rejects an icon that has one)
