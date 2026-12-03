@@ -570,8 +570,47 @@ function challengeBase() {
   return appPublicUrl(); // (inside the phone app the page is https://localhost, which a friend cannot open)
 }
 
+/**
+ * The server backed deck challenge, when this player is signed in: the word set is published as a
+ * server deck record and the link is a foundation share link the server validates when a partner
+ * opens it (js/pushshare.js). Resolves to the share URL, or null when it cannot be made (signed out,
+ * offline), in which case the caller falls back to the hash link that needs no server.
+ */
+function tryServerDeckChallenge(challenge) {
+  if (!leaderboardModule || !leaderboardModule.leaderboard || !leaderboardModule.leaderboard.isAuthenticated || !leaderboardModule.leaderboard.isAuthenticated()) return Promise.resolve(null);
+  var ids = challenge.ids || [];
+  if (!ids.length) return Promise.resolve(null);
+  var cards = ids.map(function (id) { return CARD_BY_ID.get(id); }).filter(Boolean);
+  if (cards.length !== ids.length) return Promise.resolve(null);
+  var lb = leaderboardModule.leaderboard;
+  return Promise.all([import('./pushshare.js'), import('./referral.js')]).then(function (mods) {
+    var ps = mods[0];
+    return ps.getPublicClient().then(function (client) {
+      if (!client) return null;
+      return ps.createDeckChallenge(
+        function (name, args) { return lb._rpc(name, args); },
+        ps.publicRpc(client),
+        { name: 'Deck challenge', cards: cards, seed: challenge.seed, score: challenge.myScore || 0, base: challengeBase(), referralCode: mods[1].cachedReferralCode() }
+      ).then(function (r) { return r && r.ok ? r.url : null; });
+    });
+  }).catch(function () { return null; });
+}
+
 /** Share a challenge link: native share sheet if present, else clipboard. */
 function shareChallenge(challenge) {
+  return tryServerDeckChallenge(challenge).then(function (serverUrl) {
+    if (serverUrl) {
+      var text = 'Beat my Language Dash score of ' + (challenge.myScore || 0) + '!';
+      return shareText({ title: 'Language Dash challenge', text: text, url: serverUrl, kind: 'challenge', surface: 'challenge', score: challenge.myScore || 0 }).then(function (res) {
+        if (res === 'copied') ui._showToast('Challenge link copied \u2014 send it to a friend!');
+        else if (res === 'failed') window.prompt('Copy this challenge link:', serverUrl);
+      });
+    }
+    return shareChallengeHash(challenge);
+  });
+}
+
+function shareChallengeHash(challenge) {
   return import('./challenge.js').then(function (mod) {
     return import('./multiplayer.js').then(function (mp) {
       var url = mod.buildChallengeUrl(challengeBase(), {
@@ -642,6 +681,53 @@ function handleChallengeLink() {
     });
   }).catch(function (e) {
     reportError(e, { system: 'challenge', operation: 'parseLink', recoverable: true });
+  });
+}
+
+/**
+ * Handle a server deck challenge link (?ld=<token>) on load: the server validates the token, the
+ * word set comes from the server deck record, and the usual challenge banner takes it from there.
+ */
+function handleDeckChallengeLink() {
+  var parsed = null;
+  try {
+    var params = new URLSearchParams(window.location.search);
+    var token = params.get('ld');
+    if (!token) return;
+    parsed = { token: token, seed: Math.max(0, Math.floor(Number(params.get('seed')) || 0)), score: Math.max(0, Math.floor(Number(params.get('score')) || 0)) };
+  } catch (e) { return; }
+  // The leaderboard loads lazily; wait for it rather than dropping the link.
+  var tries = 0;
+  var attempt = function () {
+    if (!leaderboardModule && tries++ < 30) { setTimeout(attempt, 100); return; }
+    if (!leaderboardModule || !leaderboardModule.leaderboard) return;
+    resolveDeckChallengeLink(parsed);
+  };
+  attempt();
+}
+
+function resolveDeckChallengeLink(parsed) {
+  var lb = leaderboardModule.leaderboard;
+  import('./pushshare.js').then(function (ps) {
+    return ps.getPublicClient().then(function (client) {
+      if (!client) return null;
+      return ps.resolveDeckChallenge(function (name, args) { return lb._rpc(name, args); }, ps.publicRpc(client), parsed.token);
+    }).then(function (r) {
+      if (!r) return;
+      // Clear the link so a refresh does not re-open the banner.
+      history.replaceState(null, '', window.location.pathname);
+      if (!r.ok) { ui._showToast(r.error || 'That challenge link is not valid any more.'); return; }
+      trackEvent('deep_link_opened', { kind: 'deck_challenge' });
+      showChallengeBanner({
+        seed: parsed.seed || 1,
+        n: r.cards.length,
+        from: r.name || 'A friend',
+        score: parsed.score,
+        ids: r.cards.map(function (c) { return c.id; }).filter(Boolean)
+      });
+    });
+  }).catch(function (e) {
+    reportError(e, { system: 'challenge', operation: 'resolveDeckLink', recoverable: true });
   });
 }
 
@@ -802,6 +888,58 @@ function attachShareImage() {
   });
   var slot = document.getElementById('postImageSlot');
   (slot || content).appendChild(shareBtn);
+}
+
+/** Post-run text shares beside the image: the score card (with the referral link) and one phrase card. */
+function attachShareExtras() {
+  var slot = document.getElementById('postImageSlot');
+  if (!slot) return;
+  var pair = getPairOrDefault();
+  var summary = {
+    score: game.score, correct: game.correct, wrong: game.wrong,
+    durationMs: runStartTime > 0 ? (Date.now() - runStartTime) : 0
+  };
+  var scoreBtn = document.createElement('button');
+  scoreBtn.className = 'btn btn-outline btn-sm post-corner-btn';
+  scoreBtn.type = 'button';
+  scoreBtn.textContent = '\uD83C\uDFC6 Score';
+  scoreBtn.setAttribute('aria-label', 'Share your score');
+  scoreBtn.addEventListener('click', function () {
+    Promise.all([import('./pushshare.js'), import('./sharecard.js'), import('./referral.js')]).then(function (mods) {
+      var ps = mods[0];
+      var domain = '';
+      try { var tops = mods[1].topSubjects(game.runCards ? game.runCards.slice() : []); if (tops.length) domain = tops[0].subject; } catch (e) { /* no domain line */ }
+      var data = ps.runScoreCardData(summary, pair, domain);
+      var refUrl = ps.referralShareUrl(challengeBase(), mods[2].cachedReferralCode());
+      return shareText({ title: 'Language Dash score', text: ps.runScoreShareText(data, refUrl), kind: 'score', surface: 'postrun', score: game.score });
+    }).then(function (res) {
+      if (res === 'copied') ui._showToast('Score copied \u2014 send it to a friend!');
+      else if (res === 'failed') ui._showToast('Could not share the score.');
+    }).catch(function (e) { reportError(e, { system: 'pushshare', operation: 'scoreShare', recoverable: true }); });
+  });
+  slot.appendChild(scoreBtn);
+
+  var runCards = game.runCards ? game.runCards.slice() : [];
+  var lastCard = null;
+  for (var i = runCards.length - 1; i >= 0; i--) { if (runCards[i] && runCards[i].card) { lastCard = runCards[i].card; break; } }
+  if (!lastCard) return;
+  var wordBtn = document.createElement('button');
+  wordBtn.className = 'btn btn-outline btn-sm post-corner-btn';
+  wordBtn.type = 'button';
+  wordBtn.textContent = '\uD83D\uDCE3 Word';
+  wordBtn.setAttribute('aria-label', 'Share a word from this run');
+  wordBtn.addEventListener('click', function () {
+    Promise.all([import('./pushshare.js'), import('./phrasecard.js')]).then(function (mods) {
+      var data = mods[0].phraseCardData(lastCard, pair);
+      return mods[1].sharePhraseCard(data).then(function () { return 'image'; }).catch(function () {
+        return shareText({ title: 'Language Dash word', text: mods[0].phraseShareText(data), url: mods[0].phraseShareUrl(challengeBase(), lastCard, pair), kind: 'phrase', surface: 'postrun' });
+      });
+    }).then(function (res) {
+      if (res === 'copied') ui._showToast('Word copied \u2014 send it to a friend!');
+      else if (res === 'failed') ui._showToast('Could not share the word.');
+    }).catch(function (e) { reportError(e, { system: 'pushshare', operation: 'phraseShare', recoverable: true }); });
+  });
+  slot.appendChild(wordBtn);
 }
 
 /** Fixed-set modes are not ranked: lots of players finish them perfectly, so a board would only show ties. */
@@ -1715,6 +1853,7 @@ function init() {
     attachNextGoal();
     audio.setMusicIntensity(0.5, 0);
     attachShareImage();
+    attachShareExtras();
     attachTipPrompt();
     attachReviewTip();
     if (game.mode === 'challenge') attachChallengeResult(game.score);
@@ -2121,6 +2260,7 @@ function init() {
 
   // Challenge links and the Challenge button
   handleChallengeLink();
+  handleDeckChallengeLink();
   var tournamentBtn = document.getElementById('tournamentBtn');
   if (tournamentBtn) tournamentBtn.addEventListener('click', startTournament);
   var challengeBtn = document.getElementById('challengeBtn');

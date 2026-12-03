@@ -13,6 +13,7 @@ import { shareLink } from './analytics/index.js';
 import { shareText } from './platform.js';
 import { appPublicUrl } from './publicurl.js';
 import { fetchMyReferral, claimReferral } from './referral.js';
+import { noteReferralCredits } from './pushshare.js';
 import { getIap } from './iap.js';
 import { proLive, isPro, checkGate, proStatus, proPlans, buyPlan, restorePro, redeemCode, refreshPro, proWebUrl, webCheckoutEnabled, webPlans, webBuy, webManage, hasAccount, canCancel, cancelSubscription, trialAvailable, subscriptionState, proGiftState, PRO_FEATURES, libraryUnlocked } from './pro.js';
 import { libraryCounts } from './cardhub.js';
@@ -397,6 +398,8 @@ export function renderRedeemRow(container) {
         shareText({ title: 'Language Dash', text: 'Come and play Language Dash with me! Join through my link and we both get a month of Pro free.', url: shareLink(appPublicUrl(), 'app'), kind: 'app', surface: 'settings' });
       };
       var joined = Number(r.joined || 0);
+      // The in app inbox for referral credits: every new join lands there, push or no push.
+      try { noteReferralCredits(typeof localStorage !== 'undefined' ? localStorage : null, joined); } catch (e) { /* storage blocked */ }
       var months = Number(r.earned_days || 0) / 30;
       setText(joinedEl, joined
         ? joined + (joined === 1 ? ' friend has' : ' friends have') + ' joined through your link · ' + months + (months === 1 ? ' month' : ' months') + ' of Pro earned.'

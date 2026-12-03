@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import {
   tokenize, splitStatements, classify, convertSource, newContext, generate, assertNoPublicLeft, patchAllowList, patchLockdown,
-  signedInList, findPlpgsqlBegin, purgeOrder, checkContext, renderPurgeSql, MigrationError, TABLES, FUNCTION_POLICY, FILE_ORDER,
+  signedInList, findPlpgsqlBegin, purgeOrder, checkContext, renderPurgeSql, MigrationError, TABLES, FUNCTION_POLICY, FILE_ORDER, FOREIGN_PUBLIC_OBJECTS,
   renderMembershipSql, convertAudit, classifyView, renderReportMarkdown
 } from '../../tools/ld-migrate/lib.mjs';
 
@@ -254,7 +254,7 @@ describe('the real templates', () => {
     expect(Object.keys(ctx.tables).sort()).toEqual(Object.keys(TABLES).sort());
     expect(report.tables.length).toBe(Object.keys(TABLES).length + 1); // + members
     for (const f of report.functions.filter((x) => x.pin !== 'hand-written')) expect(FUNCTION_POLICY[f.name]).toBeTruthy();
-    expect(report.counters.pinsRewritten).toBe(94);
+    expect(report.counters.pinsRewritten).toBe(96); // +2 over main's 94: the two pushshare.sql functions carry pins of their own
     expect(report.gatedFunctions).toBeGreaterThan(40);
     expect(sql.startsWith('-- ====')).toBe(true);
     expect(sql).toContain('SET LOCAL search_path = language_dash, pg_temp;');
@@ -266,7 +266,11 @@ describe('the real templates', () => {
     expect(code).not.toMatch(/\bdelete_my_account\b/);
     expect(code).not.toMatch(/DELETE\s+FROM\s+auth\./i);
     expect(code).not.toMatch(/\bSET\s+search_path\s*=\s*public\b/i);
-    expect(code).not.toMatch(/\bpublic\.[a-z_%"']/i);
+    // the shared foundation tables in public are foreign objects (FOREIGN_PUBLIC_OBJECTS in lib.mjs):
+    // a reference to one of those is the one legal public. qualification in the output
+    let codeChecked = code;
+    for (const name of FOREIGN_PUBLIC_OBJECTS) codeChecked = codeChecked.replace(new RegExp('\\bpublic\\.' + name + '\\b', 'gi'), 'FOREIGN.' + name);
+    expect(codeChecked).not.toMatch(/\bpublic\.[a-z_%"']/i);
     expect(code).not.toMatch(/CREATE\s+EXTENSION|CREATE\s+SCHEMA\s+(?!IF NOT EXISTS language_dash)/i);
     // every SECURITY DEFINER function in the output is pinned to language_dash
     const fns = code.split(/CREATE OR REPLACE FUNCTION /).slice(1);

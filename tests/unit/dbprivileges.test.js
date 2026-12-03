@@ -5,7 +5,7 @@
 // away, so a function meant only for the payment server (like the one that grants Pro) was callable by any player.
 // The other database tests miss this because a plain Postgres has no such default. This one adds it back.
 //
-// Run order (as in database/README / docs): schema, policies, cohorts, discovery, pro, referral, analytics, analytics_views, lockdown.
+// Run order (as in database/README / docs): schema, policies, cohorts, discovery, pro, referral, pushshare, analytics, analytics_views, lockdown.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
-const ORDER = ['schema', 'policies', 'cohorts', 'discovery', 'pro', 'referral', 'analytics', 'analytics_views'];
+const ORDER = ['schema', 'policies', 'cohorts', 'discovery', 'pro', 'referral', 'pushshare', 'analytics', 'analytics_views'];
 
 async function supabaseLikeDb() {
   const db = new PGlite();
@@ -64,7 +64,7 @@ const SIGNED_IN = [
   'cohort_search', 'cohort_set_role', 'cohort_war_standings', 'create_group', 'delete_my_account', 'discover_groups',
   'find_buddies', 'force_save', 'get_feed', 'get_my_pro', 'get_shared_deck', 'give_kudos', 'group_goal_status',
   'group_leaderboard', 'group_requests', 'has_block_between', 'is_group_member', 'join_group', 'join_public_group',
-  'leave_group', 'my_buddy_listing', 'my_cohort', 'my_groups', 'my_recent_kudos', 'my_referral', 'publish_deck', 'push_save',
+  'leave_group', 'my_buddy_listing', 'my_cohort', 'my_groups', 'my_recent_kudos', 'my_referral', 'notify_deck_challenge', 'publish_deck', 'push_save',
   'ranked_cancel', 'ranked_find_match', 'ranked_my_stats', 'ranked_poll_match', 'ranked_report', 'ranked_settle_stale',
   'ranked_top', 'redeem_pro_code', 'remove_buddy_listing', 'remove_kudos', 'report_content', 'report_diagnostic',
   'report_study', 'resolve_group_request', 'restore_backup_save', 'school_standings', 'season_standing',

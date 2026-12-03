@@ -117,24 +117,24 @@ classification does not list, a table without RLS, or a signed-in function that 
 
 | Measure | Count |
 | --- | --- |
-| Template statements read (schema, policies, cohorts, discovery, pro, referral, analytics, analytics_views, lockdown) | 585 |
-| Statements carried over | 581 |
+| Template statements read (schema, policies, cohorts, discovery, pro, referral, analytics, analytics_views, lockdown) | 592 |
+| Statements carried over | 588 |
 | Statements removed (delete_my_account and its REVOKE/GRANT) | 4 |
-| Statements in the migration (incl. wrapper, membership layer, gate, wipe, role grants) | 687 |
-| `SET search_path = public[, auth]` pins rewritten to `language_dash, pg_temp` | 94 |
+| Statements in the migration (incl. wrapper, membership layer, gate, wipe, role grants) | 694 |
+| `SET search_path = public[, auth]` pins rewritten to `language_dash, pg_temp` | 96 |
 | Functions that had NO pin and got one (would have run on the caller's search_path) | 9 |
 | `public.` qualifications rewritten to `language_dash.` | 4 |
 | `'public'` catalog literals / `IN SCHEMA public` rewritten | 4 |
 | Foreign keys `auth.users(id)` retargeted to `language_dash.members(user_id)` | 31 |
-| Membership checks injected: plpgsql functions / SQL functions | 38 / 16 |
+| Membership checks injected: plpgsql functions / SQL functions | 39 / 16 |
 | `ld_member_gate` restrictive policies added | 39 |
 | DO blocks recognised and translated | 5 |
 | Tables created (template + members) | 48 |
 | Views created | 128 |
-| Functions created (template + membership layer) | 107 |
-| Migration size (lines) | 4705 |
+| Functions created (template + membership layer) | 109 |
+| Migration size (lines) | 4785 |
 
-Statement kinds read from the template: ALTER_DEFAULT_PRIVILEGES 2, ALTER_TABLE 59, CREATE_FUNCTION 104, CREATE_INDEX 32, CREATE_POLICY 28, CREATE_SCHEMA 1, CREATE_TABLE 47, CREATE_TRIGGER 5, CREATE_VIEW 128, DELETE 1, DO 5, DROP_FUNCTION 4, DROP_POLICY 28, DROP_TRIGGER 6, GRANT 64, REVOKE 71.
+Statement kinds read from the template: ALTER_DEFAULT_PRIVILEGES 2, ALTER_TABLE 59, CREATE_FUNCTION 106, CREATE_INDEX 32, CREATE_POLICY 28, CREATE_SCHEMA 1, CREATE_TABLE 47, CREATE_TRIGGER 6, CREATE_VIEW 128, DELETE 1, DO 5, DROP_FUNCTION 4, DROP_POLICY 28, DROP_TRIGGER 7, GRANT 65, REVOKE 73.
 
 Removed: function delete_my_account(); REVOKE on delete_my_account(); GRANT on delete_my_account(); CREATE SCHEMA language_dash (created by the migration header).
 
@@ -233,6 +233,7 @@ Classes: **member** = member data: restrictive ld_member_gate policy + wiped by 
 | `my_groups` | sql | yes | SELECT require_member() | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
 | `my_recent_kudos` | sql | yes | SELECT require_member() | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
 | `my_referral` | plpgsql | yes | IF NOT is_member() RAISE | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
+| `notify_deck_challenge` | plpgsql | yes | IF NOT is_member() RAISE | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
 | `publish_deck` | plpgsql | yes | IF NOT is_member() RAISE | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
 | `push_save` | plpgsql | yes | IF NOT is_member() RAISE | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
 | `ranked_cancel` | sql | yes | SELECT require_member() | signed-in RPC that acts for auth.uid() or reads Language Dash data | rewritten |
@@ -308,6 +309,7 @@ Classes: **member** = member data: restrictive ld_member_gate policy + wiped by 
 | `ranked_delta` | plpgsql | no | none | trigger or internal helper, not callable by app roles | added |
 | `ranked_league_floor` | sql | no | none | trigger or internal helper, not callable by app roles | added |
 | `ranked_try_settle` | plpgsql | yes | none | trigger or internal helper, not callable by app roles | rewritten |
+| `referral_credited_push` | plpgsql | yes | none | trigger or internal helper, not callable by app roles | rewritten |
 | `report_diagnostic` | plpgsql | yes | none | opt-in crash report: stores no account id, so it works before the player joins | rewritten |
 | `require_member` | plpgsql/sql | yes | none | membership layer: raises not_a_member; first statement of gated SQL-language functions | hand-written |
 | `scores_keep_best` | plpgsql | yes | none | trigger or internal helper, not callable by app roles | rewritten |

@@ -22,7 +22,7 @@ export const PIN = 'SET search_path = ' + SCHEMA + ', pg_temp';
 // (README lists schema, policies, then the optional files; cohorts and discovery only need schema + policies, and pro/analytics
 // are independent of each other). lockdown.sql MUST be last: it closes everything, then opens the allow-lists. audit.sql is a
 // query, not DDL: it is rewritten separately and run AFTER the migration.
-export const FILE_ORDER = ['schema', 'policies', 'cohorts', 'discovery', 'pro', 'referral', 'analytics', 'analytics_views', 'lockdown'];
+export const FILE_ORDER = ['schema', 'policies', 'cohorts', 'discovery', 'pro', 'referral', 'pushshare', 'analytics', 'analytics_views', 'lockdown'];
 export const AUDIT_FILE = 'audit';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -116,14 +116,15 @@ const GATED_RPCS = [
   'ranked_my_stats', 'ranked_top', 'cohort_create', 'cohort_join', 'cohort_leave', 'cohort_set_role', 'cohort_kick',
   'cohort_search', 'my_cohort', 'cohort_war_standings', 'school_standings', 'set_buddy_listing', 'my_buddy_listing',
   'remove_buddy_listing', 'find_buddies', 'set_group_discovery', 'discover_groups', 'join_public_group', 'cancel_group_request',
-  'group_requests', 'resolve_group_request', 'get_my_pro', 'start_my_trial', 'redeem_pro_code', 'my_referral', 'claim_referral'
+  'group_requests', 'resolve_group_request', 'get_my_pro', 'start_my_trial', 'redeem_pro_code', 'my_referral', 'claim_referral',
+  'notify_deck_challenge'
 ];
 const PREDICATES = ['has_block_between', 'is_group_member', 'can_see_post', 'can_see_activity'];
 const INTERNAL = [
   'scores_sanity', 'scores_keep_best', 'activity_rate_limit', 'keep_richest_save', 'ranked_league_floor', 'ranked_delta',
   'ranked_apply', 'ranked_try_settle', 'cohort_week', 'cohort_random_tag', 'cohort_role_of', 'cohort_after_member_gone',
   'cohort_on_match_settled', 'cohort_add_war_points', 'pro_is_guest', 'analytics_pct', 'analytics_txt', 'analytics_num',
-  'analytics_bool'
+  'analytics_bool', 'referral_credited_push'
 ];
 const SERVICE_ONLY = [
   'pro_grant', 'pro_grant_until', 'pro_revoke', 'pro_grant_item', 'pro_revoke_item', 'pro_has_item', 'pro_revoke_plan',
@@ -140,6 +141,13 @@ for (const n of INTERNAL) FUNCTION_POLICY[n] = { decision: 'none', why: 'trigger
 for (const n of SERVICE_ONLY) FUNCTION_POLICY[n] = { decision: 'none', why: 'service role / owner only: acts on an explicit user id, never creates membership' };
 for (const n of ANON_RPCS) FUNCTION_POLICY[n] = { decision: 'none', why: 'anonymous, consent-based usage statistics keyed by install id, no account' };
 FUNCTION_POLICY.report_diagnostic = { decision: 'none', why: 'opt-in crash report: stores no account id, so it works before the player joins' };
+
+// Objects that genuinely live in "public" on the shared project and are NOT Language Dash's own: the push
+// and share foundation tables (one registry for all four apps, owned by the foundation, never created by
+// this migration). A public. qualification naming one of these is kept exactly as written, in code and in
+// function bodies, instead of being rewritten into the language_dash schema.
+export const FOREIGN_PUBLIC_OBJECTS = new Set(['notification_outbox']);
+export function isForeignPublicRef(name) { return FOREIGN_PUBLIC_OBJECTS.has(String(name || '').toLowerCase()); }
 // removed on purpose (see REMOVED_FUNCTIONS)
 export const REMOVED_FUNCTIONS = {
   delete_my_account: 'deleted auth.users (the shared sign-in). Replaced by language_dash.delete_my_ld_data(), which only removes Language Dash data'
@@ -613,8 +621,13 @@ function rewriteSchemaRefs(stmt, counters, opts) {
       const prevCode = [];
       for (let j = i - 1; j >= 0 && prevCode.length < 2; j--) if (isCode(toks[j])) prevCode.unshift(toks[j]);
       if (nxt && nxt.type === 'punct' && nxt.text === '.') {
-        t.text = SCHEMA;
-        counters.schemaQualified++;
+        const after = toks[i + 2];
+        if (after && after.type === 'word' && isForeignPublicRef(after.text)) {
+          // a shared foundation table in public: keep the qualification exactly as written
+        } else {
+          t.text = SCHEMA;
+          counters.schemaQualified++;
+        }
       } else if (prevCode.length === 2 && up(prevCode[0]) === 'IN' && up(prevCode[1]) === 'SCHEMA') {
         t.text = SCHEMA;
         counters.schemaLiterals++;
@@ -628,7 +641,11 @@ function rewriteSchemaRefs(stmt, counters, opts) {
       let text = t.type === 'dollar' ? dollarBody(t) : t.text;
       const before = text;
       text = text.replace(/\b(nspname|schemaname|table_schema)(\s*=\s*)'public'/gi, (m, a, b) => { counters.schemaLiterals++; return a + b + "'" + SCHEMA + "'"; });
-      text = text.replace(/(^|[^A-Za-z0-9_$])public\.(?=[A-Za-z_"%']|$)/g, (m, a) => { counters.schemaQualified++; return a + SCHEMA + '.'; });
+      text = text.replace(/(^|[^A-Za-z0-9_$])public\.([A-Za-z_][A-Za-z0-9_]*)?/g, (m, a, name) => {
+        if (name && isForeignPublicRef(name)) return m; // shared foundation table: kept as written
+        counters.schemaQualified++;
+        return a + SCHEMA + '.' + (name || '');
+      });
       if (text !== before) {
         if (t.type === 'dollar') setDollarBody(t, text); else t.text = text;
       }
@@ -1244,7 +1261,9 @@ export function assertNoPublicLeft(sql) {
     }
     if (t.type === 'dollar' || t.type === 'string') {
       const body = stripComments(t.type === 'dollar' ? dollarBody(t) : t.text);
-      if (/(^|[^A-Za-z0-9_$])public\.([A-Za-z_"%']|$)/.test(body) || /\b(nspname|schemaname|table_schema)\s*=\s*'public'/i.test(body) || /search_path\s*(=|TO)\s*public/i.test(body)) {
+      // shared foundation tables in public are foreign objects, kept as written (FOREIGN_PUBLIC_OBJECTS)
+      const bodyChecked = body.replace(/(^|[^A-Za-z0-9_$])public\.([A-Za-z_][A-Za-z0-9_]*)/g, (m, a, name) => (isForeignPublicRef(name) ? a + 'FOREIGN.' + name : m));
+      if (/(^|[^A-Za-z0-9_$])public\.([A-Za-z_"%']|$)/.test(bodyChecked) || /\b(nspname|schemaname|table_schema)\s*=\s*'public'/i.test(bodyChecked) || /search_path\s*(=|TO)\s*public/i.test(bodyChecked)) {
         throw new MigrationError('output still refers to the public schema inside a string or body: ' + body.slice(0, 80).replace(/\s+/g, ' '));
       }
     }
