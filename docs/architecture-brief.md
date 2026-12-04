@@ -1,0 +1,217 @@
+# Language Dash: architecture brief for sliced reviewers
+
+Written Dec 4 2026 against `main` (includes PR #76, squash 58a6c9d). Audience: AI agents who review or change this code one slice at a time and never see the whole repo at once. It records what you cannot infer from a single file. It complements, and where it differs corrects, `architecture.md` (the frozen v1.0.0 contract). When the two disagree, the code wins, then this brief, then `architecture.md`.
+
+Every name here is a real file, function or field. If you rename one, update this brief.
+
+Not on `main`: the branch `handoff-batch-2` holds PKCE hardening, `?debug=1` gating (`vite build --mode e2e`, `npm run build:test`), Apple native sign-in code ordering and many tooling fixes. Anything below that says "ungated" or "not hardened" refers to `main`. Do not assume that branch is merged.
+
+---
+
+## 1. What the app is
+
+A 3D endless-runner flashcard game for learning vocabulary, one language pair at a time (known to target). The player runs a lane track and picks the gate with the right translation. Study scheduling uses FSRS. Pure client app plus an optional shared backend.
+
+- Frontend: Vite 6, vanilla ES modules written in `var`/`function` style (no framework, no TypeScript source; `tsc` only checks JS via JSDoc, see `tsconfig.json`, `tsconfig.checked.json`, `js/globals.d.ts`). Three.js for the track.
+- Mobile: Capacitor 8. Android is in the repo (`android/`). iOS is under `ios/` and `ios-config/`, built by Codemagic (`codemagic.yaml`). Do not run the iOS release workflow; the Apple Developer account is not active.
+- Backend (optional): one Supabase project shared by all of the owner's apps. Language Dash lives only in Postgres schema `language_dash`, with Edge Functions named `ld-*`. Stripe handles web payments; Google Play / App Store handle store purchases.
+- Web host: GitHub Pages at `https://pathomnemonic.github.io/Language-Dash/`. The sibling game Dx Dash (repo `buzzword-dash-v2`) is served from the same origin, which drives the silo rules in section 6.
+- Offline first. Everything except accounts, friends, leaderboards, cloud save, Pro verification and Versus works with no network.
+
+## 2. Repository map (where things live, and why)
+
+| Path | What it is |
+|---|---|
+| `index.html` | Single page. Every screen is a `<section class="screen" id="screenX">`; one has class `active`. |
+| `css/` | Styles. Theme colours are CSS variables written by `js/theme.js`. |
+| `js/main.js` (about 2640 lines) | Composition root. Wires engine, UI, storage, leaderboard, cloud sync, multiplayer, analytics. Owns the single render loop and run lifecycle. |
+| `js/game/` | 3D engine. `engine.js` plus companion files (see section 4). No DOM menus here. |
+| `js/lang/` | Language and deck model: `languages.js`, `deck.js` (`buildDeck`, `cardId`, `wordKey`), `topics.js`, `levels.js`, `mastery.js`, `pacing.js`, `pacingplan.js`, `pair.js`, `data/` (generated word tables). |
+| `js/storage.js` (about 2550 lines) | The only owner of persistence. Exports `storage`, `progression`, `STORAGE_DEFAULTS`, `storageKeyFor`. |
+| `js/cloudsync.js` | Pure `decideSync` plus the `CloudSync` class. |
+| `js/leaderboard.js` (about 2040 lines) | The only owner of the Supabase client, the session and membership state. Everything backend goes through `leaderboard.*`. |
+| `js/ui.js` and `ui*.js` | `ui.js` is the UI controller class; `uihome`, `uipostrun`, `uiprofile`, `uisettings`, `uistudy`, `uibrowse`, `uihelpers` are companion files grafted on with `Object.assign(UI.prototype, ...)`. Other `*ui.js` files (`accountui`, `leaderboardui`, `proui`, `rankedui`, `cohortsui`, `discoveryui`, ...) own single feature screens. |
+| `js/cards.js`, `cardschema.js`, `customcards.js`, `fsrs.js`, `review.js`, `exam.js`, `lessons.js`, `interleave.js`, `studyplan.js` | Card model, spaced repetition, review and study logic. `cardschema.js` validates any card from outside (imports, shared decks). |
+| `js/pro.js`, `proconfig.js`, `iap.js` | Pro subscription, gates, store purchases. |
+| `js/remoteconfig.js`, `features.js` | Runtime kill switches and build-time feature flags (section 8). |
+| `js/analytics/`, `monitoring.js`, `errors.js` | Product analytics, consent-gated Sentry/PostHog, error reporting. |
+| `js/multiplayer.js` (about 1160 lines), `ranked.js`, `challenge.js` | Versus (PeerJS peer-to-peer) and ranked matchmaking through Postgres. |
+| `js/native.js`, `platform.js`, `publicurl.js`, `applenative.js`, `authproviders.js` | Capacitor bridge, share/copy/save helpers, public URL, sign-in providers. |
+| `data/words/*.json` | Source word lists. `tools/build-words.mjs` turns them into `js/lang/data/*.js`. Edit the JSON, never the generated JS. |
+| `database/*.sql` | Hand-maintained schema pieces (`schema.sql`, `policies.sql`, `pro.sql`, `cohorts.sql`, ...). |
+| `supabase/migrations/20261201000000_language_dash.sql` | The consolidated migration for the shared project, generated by `tools/ld-migrate/generate.mjs`. |
+| `supabase/functions/` | `ld-pro-checkout`, `ld-stripe-webhook`, `ld-iap-verify`, `ld-remove-signin`, `_shared`. |
+| `tests/unit` (vitest, jsdom), `tests/e2e` (Playwright) | See section 11. |
+| `tools/` | Build, audit, fuzz and content scripts. Notable: `preflight.mjs`, `validate-deck.mjs`, `csp.mjs`, `savefuzz.mjs`, `invariants.mjs`, `ld-migrate/`. |
+| `docs/` | Topic docs. Read `SILO.md`, `SIGNIN.md`, `BACKEND_AND_PAYMENTS.md`, `PRO.md`, `APP.md` before touching those areas. |
+| `public/` | Shipped as is: `sw.js` (service worker), `remote-config.json`, icons. |
+
+Design rule behind the layout: one owner per concern, and large owners are split into companion files that attach to the same class. If you add a method to `UI` or `Game`, put it in the matching companion file, not in a new owner.
+
+## 3. Startup and run lifecycle (main.js)
+
+`init()` (around line 1500 of `js/main.js`) loads remote config, storage, then the leaderboard, then starts cloud sync (`startCloudSync`, around 2563) and mounts the leaderboard UI (`mountLeaderboard`). Deep links arrive through `handleDeepLink` (around 2524); the Android/iOS back button goes through `handleNativeBack` (around 2536).
+
+A run:
+1. `startMode(mode)` (about 1027) validates the mode and the deck, then `launchRun` (about 1113) builds rules, applies kill switches (`applyKillSwitch`) and calls the engine.
+2. The engine emits semantic events (section 4). `main.js` routes them to UI, audio, analytics and storage.
+3. On end, `finalizeRun` (about 1310 to 1400) runs once: `buildRunSummary` (about 1153), then `storage.finalizeRun(summary)` (idempotent by `runId`), then score submission, coins, achievements and post-run UI.
+4. `queueScoreSubmission` and `flushPendingScores` (about 1212 to 1250) keep `settings.pendingScoreSubmissions` and retry on launch and on sign-in.
+5. `snapshotInterruptedRun` and `recoverInterruptedRun` (about 1257 to 1305) store `settings.interruptedRun` so an app killed mid-run is finalized on the next launch. Anything that changes the run summary shape must keep the snapshot compatible.
+
+On `main`, `?debug=1` exposes `window.__game`, `__ui`, `__storage`, `__audio`, `__analytics`, `__cards`, `__dataProblems`, `__useRankedTestClient` in production. The fix is on `handoff-batch-2`.
+
+## 4. The engine and the UI contract
+
+- `js/game/engine.js` is the sole owner of the game state machine. States are the frozen enum `GAME_STATES` in `js/game/enginedefs.js` (idle, preparing, countdown, playing, paused, dying, continue_prompt, finishing, ended, disposed). Modes are `GAME_MODES`; `RUN_END_REASONS` names why a run ended. Never compare against string literals; import the enum.
+- Companion files graft behavior with `Object.assign(Game.prototype, ...)` (the engine class is `Game`, not `Engine`): `engineencounter.js`, `engineexam.js`, `enginerunend.js`, `enginevisuals.js`. A method may live in any of them; search by name, not by file.
+- The engine never touches menus or storage directly. It emits events through `_emit(type, payload)` to the sink set by `game.setEventSink(handler)`, each shaped `{ type, occurredAt, runId, payload }`. Examples: `state_changed`, `run_started`, `answer_locked`, `damage_taken`, `coin_collected`, `powerup_collected`, `obstacle_dodged`, `rush_started`. `_emit` also bridges to older callbacks, so some behaviors are reachable both ways.
+- `main.js` owns the single `requestAnimationFrame` loop. Do not start another loop in a feature file.
+- Everything created for a run goes under the track root group (`trackRoot`) so teardown removes it in one place. Geometry and materials created per run must be disposed (see `js/game/quality.js`, `safecompile.js`). `safecompile.js` exists because shader compile failures on some GPUs must degrade, not crash.
+- Maps live in `js/game/maps/`, skins and cosmetics in `skins.js`, `skinbuilders.js`, `cosmetics.js`, `shopdata.js`.
+
+UI side: `js/ui.js` is the only controller that renders screens. `ui.show(screenId)` toggles the `active` class and carries side effects: it applies Pro gates (`requireGate('browse_cards' | 'my_cards' | 'missed_cards')`), clears Locker/Profile "new" dots when you leave, and refits Home. Navigation is therefore not just class toggling; adding a screen means checking `show` and `goBack` and `handleNativeBack`.
+
+## 5. Data model
+
+### 5.1 The save (storage.js)
+
+Schema version 2 (`SCHEMA_VERSION`). Top-level sections: `settings`, `progression`, `cards`, `profile`, `social`, `history`, `idempotency`, plus `schemaVersion`. Defaults are in `DEFAULTS`, exported as `STORAGE_DEFAULTS`.
+
+Contracts:
+- `storage` is the only code that reads or writes the save. Nothing else touches `localStorage` for save data.
+- `storage.get(key)` and `storage.set(key, value)` use a flat namespace that searches sections in this order: settings, progression, cards, profile, history, then top-level. Trap: `set()` with an unknown key writes to the top level without complaint, so a typo creates a phantom field that later sync pushes to the cloud. Always check the key exists in `DEFAULTS`.
+- Writes are persisted by `save()` with safety copies: `_lastgood` (last verified-good), `_newer` (a save from a newer schema is kept, never overwritten), `_damaged` (unparseable data is set aside, not deleted). `load()` migrates older versions and reports problems through `_problem(...)`, which `?debug=1` surfaces as `__dataProblems`.
+- Cross-tab: a `storage` event handler merges a save written by another tab. Do not bypass it by caching `storage.data` across awaits.
+- `storage.finalizeRun(summary)` is idempotent by `runId` (the `idempotency` section records seen ids). `finalizeFlashcardSession` is idempotent by `sessionId`. Calling either twice must not double-credit coins or XP. Tests: `crosstab.test.js`, `savefuzz`.
+- `applyRemoteData(rest)` replaces local data from the cloud and validates it (returns `{ok, error}`); `exportBackup` / `importBackup` produce and accept a file whose `app` field must equal `'language-dash'`. `reset(scope)` clears by scope.
+- Large or live-changing items in `settings`: `scoreBests` (best score already sent, keyed `mode|season`), `pendingScoreSubmissions`, `interruptedRun`, `promptState`, `runsFinished`, `keyBindings`, `explored`.
+- Card progress is keyed by `cardId(known, target, conceptId)` = `known-target-NNN`, so es to en never mixes with fr to en. Never reuse ids across pairs.
+
+### 5.2 Decks (js/lang)
+
+`buildDeck(pair, concepts, knownWords, targetWords)` in `deck.js` returns `{cards, dropped}` deterministically. Wrong gates are chosen with a seeded PRNG (`mulberry32` seeded by concept and target language) from the nearest frequency ranks, so Daily, challenges and Versus deal identical gates for everyone with the same pair. If you change `CANDIDATE_WINDOW`, `PICK_FROM`, the PRNG or `hashString`, you silently change every previous Daily and every ranked fairness assumption. `tools/validate-deck.mjs` (CI step) checks decks; `wordKey` normalises case and punctuation for comparisons.
+
+Pipeline: `data/words/*.json` to `tools/build-words.mjs` to `js/lang/data/*.js`. The generated files are excluded from several lint and silo scans.
+
+### 5.3 Backend schema (`language_dash`)
+
+Core tables: `members`, `player_profiles`, `scores`, `friends`, `friend_blocks`, `match_invites`, `user_reports`, `card_reports`, `study_groups`, `group_members`, `shared_decks`, `activity_events`, `activity_kudos`, `weekly_study`, `content_reports`, `client_diagnostics`, `app_feedback`, `player_saves`, `player_saves_backup`, `player_trophies`, `ranked_queue`, `ranked_matches`, `ranked_reports`. Row level security is enabled on all of them. Writes go through `SECURITY DEFINER` RPCs that call `require_member()`; do not add a client `insert` path.
+
+Server-side invariants worth knowing before you change client code:
+- `scores_sanity()` and `scores_keep_best()` triggers validate and keep only the best score per player/mode/season. Client-side `scoreBests` is an optimisation, not the authority.
+- `player_saves` holds one row per user. `push_save(p_data, p_run_count, p_base)` refuses when `p_base` is older than the stored `updated_at` (returns a conflict); `force_save` bypasses that deliberately; `keep_richest_save` copies the richer previous save into `player_saves_backup` before overwrite; `restore_backup_save` brings it back.
+- Ranked: `ranked_find_match`, `ranked_poll_match`, `ranked_report`, `ranked_try_settle`, `ranked_settle_stale`, `ranked_apply`, `ranked_delta`. Trophy math is server-side only.
+- Moderation and privacy: a hidden profile hides its raw score rows too (policy `scores_select_public`), `has_block_between()` hides blocked users, `can_see_post()` governs feed visibility.
+
+Treat any change under `database/` or `supabase/migrations/` as touching a shared Supabase project: it needs a reviewed diff before anything is applied. `tests/unit/database.test.js`, `dbprivileges.test.js`, `membership.test.js` and `edgefunctions.test.js` guard it.
+
+## 6. Accounts, membership and sync
+
+### 6.1 The two-layer account model
+
+One shared login across the owner's apps, plus a deliberate per-app membership.
+- Login: Supabase Auth (email and password, magic link, Apple, Google). Browser session is stored under `storageKey: 'langdash-auth'` so it does not collide with Dx Dash's copy. Flows are in `docs/SIGNIN.md`; helpers in `js/authproviders.js`, `applenative.js`, `native.js` (`APP_SCHEME = 'com.pathomnemonic.languagedash'`, so the deep link is `com.pathomnemonic.languagedash://`, not `languagedash://`).
+- Membership: a login becomes a Language Dash member only by calling `join_language_dash()`. `my_membership()` reports state, `is_member()` is the RLS predicate, `delete_my_ld_data()` and `purge_user_data` remove this app's data without deleting the shared login. `ld-remove-signin` (edge function) removes the sign-in itself.
+- Guests are anonymous Supabase sessions (`signInAnonymously`). A guest is never a member, never syncs, and `leaderboard.isGuest()` is true.
+
+State in `js/leaderboard.js`: module-level `_client`, `_session`, `_userId`, `_member`, `_joinedAt`, `_membershipFor`, `_membershipError`, `_membershipPromise`. Public accessors: `isMember()`, `isAuthenticated()`, `isSignedIn()`, `getStatus()` (`{authenticated, anonymous, ...}`), `getUserId()`, `onAuthEvent(fn)`.
+
+Rules that must not be broken:
+1. Every call that needs a member goes through `_rpc` (which returns `{success:false, error:'Not signed in'}` if not a member) or checks `isMemberNow()` first. A gated RPC that fails with `42501` or `not_a_member` means the user is signed in but not joined; the UI must route to the join step, not retry.
+2. `refreshMembership(force)` de-duplicates by user id and ignores results for a user who has since changed (`uid !== _userId`). When the check itself fails it keeps the previously held answer (`membershipUnknown`); do not turn an unknown into "not a member", that would lock paying members out.
+3. Sign-in does not imply join. Do not auto-call `joinLanguageDash()` from a sign-in path.
+4. The Apple sign-in code and PKCE handling are currently different on `handoff-batch-2`; do not edit `authproviders.js` / `applenative.js` / `leaderboard.handleAuthLink` on `main` without checking that branch.
+5. Always-resolving API: public `leaderboard` methods resolve to `{success, error}` objects rather than rejecting. Callers branch on `success`; do not add `try/catch` around them expecting throws.
+
+### 6.2 Cloud sync (cloudsync.js)
+
+`decideSync({local, remote, meta, userId, dirty})` is a pure function returning `noop | push | pull | adopt | conflict`. Inputs are compared through `summarize(data)` = `{answered: progression.totalEncounters, coins: totalCoinsEarned, best: bestScore, streak}`. `isFresh` = no answers and no best score. `isPoorer(a, b)` means a is behind b on lifetime counters.
+
+Decision rules (read before touching): no remote, push unless local is fresh; local fresh, pull; same user and remote unchanged, noop unless dirty (and never overwrite a bigger save with a smaller one without conflict); remote changed and local dirty, conflict; never pull a smaller save over a bigger one silently; never synced together, adopt if identical else conflict.
+
+`CloudSync` class: `start()` hooks `storage.onChange` (marks dirty, pushes after `PUSH_DELAY_MS` = 15 s), flushes on `visibilitychange` hidden, resyncs on `SIGNED_IN` / `USER_UPDATED`. `_run` pulls then decides; `_push` uses `leaderboard.pushSave(data, runs, base)`; `_pull` uses `storage.applyRemoteData`; `_resolveConflict` calls `deps.askConflict`. After 2 consecutive failures the player is told once per session. Only non-guest accounts sync (`enabled`).
+
+Custom cards ride along inside the save as `customCards` unless the JSON exceeds `MAX_CARDS_SYNC_BYTES` (450,000). `_deckGuard` refuses a push that would replace a cloud save holding a deck with one that omits it, because the backup is itself overwritten by later pushes. `_applyingCards` stops pulled cards from retriggering a push.
+
+History: the last-sync record key was once `bd_cloud_meta`, an unprefixed leftover shared with the sibling app on the same origin. It is now `ld_cloud_meta` (`META_KEY` in `cloudsync.js`). The old key is deliberately neither read nor deleted, because it may belong to Dx Dash; a device with no record falls back to `decideSync`'s "never synced together" branch (adopt if identical, otherwise ask the player once).
+
+## 7. Shared-origin silo rules (non-negotiable)
+
+Language Dash and Dx Dash share the GitHub Pages origin, so they share `localStorage`, `sessionStorage`, IndexedDB, Cache Storage and the service-worker scope root. Therefore:
+- Save key: `langdash_save_v1@<site path>` (`storageKeyFor`). Other keys start with `ld_` or `langdash`.
+- DOM events start with `ld:`. Caches are named `language-dash-*` and `sw.js` deletes only those. Supabase auth `storageKey` is `langdash-auth`. PeerJS ids use prefix `languagedash1-`. Backup files carry `app: 'language-dash'` and are rejected otherwise.
+- Never introduce identifiers starting `dx_`, `dx:`, `dx-dash`, `buzzword_`, `buzzword-dash`. `tests/unit/silo.test.js` fails the build if they appear, and scans storage-key literals for the prefix. A second silo test scans `*KEY*` constants for the same prefix.
+- The backend is shared on purpose: schema `language_dash`, membership and `ld-*` functions keep it separated. Stripe metadata `app = language_dash` separates products and webhooks.
+
+## 8. Cross-cutting patterns
+
+### 8.1 State and events
+- Persistent state: `storage` only. In-memory run state: engine. Everything else asks one of those.
+- UI components subscribe to document-level `CustomEvent`s with the `ld:` prefix instead of importing each other. Seen in code: `ld:attention-changed`, `ld:pro-changed`, `ld:pro-gate`, `ld:pro-trial-started`, `ld:coins-changed`, `ld:profile-changed`, `ld:profile-opened`, `ld:reminders-changed`, `ld:library-changed`, `ld:controls-changed`, `ld:theme-changed`, `ld:ranked-updated`, `ld:items-granted` / `-revoked` / `-capability`, `ld:home-shown`, `ld:screen-shown`, `ld:exam-finished`, `ld:data-refreshed`, `ld:celebrate`, `ld:keys-changed`. A dispatcher with no listener is silent; renaming an event breaks consumers with no error, so grep both sides.
+- Engine events (section 4) are a separate channel from `ld:` DOM events; do not mix them.
+- Raw remote content never goes into `innerHTML`. Use `textContent` or the helpers in `js/dom.js` / `uihelpers.js`. Friends, feed, shared decks, imported cards and group names are all remote content.
+
+### 8.2 Navigation
+Single page, many `.screen` sections. `ui.show(id)` / `ui.goBack()` with a history of screens; tab screens (Home, Stats, Locker, Quests, Profile) are reached by the bottom bar and swipe (`tabswipe.js`) and are not part of the back stack. `handleNativeBack()` in `main.js` closes, in order: ranked result card, daily reward (consumes the press), tutorials, named popups (`reviewOverlay`, `quickReviewOverlay`, `multiplayerOverlay`, `challengeSheet`, `flashcardsSheet`, `filtersSheet`, `langSheet`, `todaySheet`), pause an active run, then `ui.goBack()` (false on Home means the app may close). A new overlay must be added to that list or Android back will skip it.
+
+### 8.3 Errors
+- `reportError(error, context)` in `js/errors.js`: logs to console, forwards to the diagnostics sink (opt-in `settings.sendDiagnostics`) and to `VITE_ERROR_ENDPOINT` if built with it, capped at 10 distinct reports per page load, message and stack trimmed. `context` carries `system`, `operation`, `runId`, `sessionId`, `matchId`, `recoverable`.
+- `installGlobalErrorHandlers(window)` routes uncaught errors and unhandled rejections to it. `showUserError(message, opts)` shows a transient overlay; text must be plain.
+- Reporting must never throw. Fail closed on anything security or money related (gates stay locked, membership unknown never grants access).
+- Sentry and PostHog (`js/monitoring.js`) are production-only, consent-gated (Sentry needs `sendDiagnostics`; PostHog needs analytics consent), loaded as separate chunks, tagged `app = language-dash`. Nothing runs in tests, dev or capture builds. Product analytics (`js/analytics/`, `track()`) is separate again, sampled and killable from remote config.
+
+### 8.4 Theming
+`js/theme.js` ("Paper Passport", `docs/DESIGN.md`) derives every palette from a few base colours and pushes text colours until they hit WCAG contrast; tests check this. `applyTheme` writes CSS variables on the root; modes are Paper, Night Train and Automatic (time of day or system dark) plus four more palettes. It dispatches `ld:theme-changed`. Never hard-code colours in CSS or inline styles; use the variables (note `showUserError` uses `var(--red-deep, ...)` with fallbacks). 3D scene colours come from `js/game/themes.js` and map files, which are separate from menu themes. Accessibility switches (`colorblindMode`, `dyslexiaFont`, `reducedMotion`, `handedness`, `relaxedPace`) live in `settings`; `relaxedPace` runs are unranked.
+
+### 8.5 Feature flags and kill switches
+- Build time, `js/features.js` `FEATURES`: `backend` (needs `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, false with `VITE_NO_BACKEND=1`), `cohorts`, `globalLeaderboard`, `discovery`, `characterVoices`, `studyBuddies`, `rankedMatches`, `pro`, `lockerItems`, `capture`, each switched on by `VITE_FEATURE_<NAME>=1`. Many are built and tested but hidden; hidden is not dead, tests build with some on.
+- Run time, `js/remoteconfig.js`: `/remote-config.json` is fetched (4 s timeout), sanitised and cached under `ld_remote_config`. `KILLABLE` = hazards, monster, powerups, mapChanges, rush, onlineFeatures. Unknown names and bad types are ignored; a missing file means nothing is killed. The file also carries `analytics` and `pro` sections (`proconfig.js`: gates, plans, `launchAt`, `grandfather`). A remote kill does not mark a run as custom, so it stays ranked.
+
+### 8.6 Pro and purchases
+`js/pro.js`: `proEnabled()` (needs backend and config), `proSellable()`, `proLive()`, `isPro()`, `refreshPro()`, `requireGate(feature, opts)` (imported from `pro.js` by `ui.js`, `exam.js`, `ankiimport.js`; it signals `ld:pro-gate` when blocked). Gates (`proconfig.js` `DEFAULT_GATES`): card_library, analytics_detail, anki_import, offline_pack locked; custom_cards limited to 25 total; explanations 8 per day; and others. Web checkout goes through `leaderboard.proFunction` to `ld-pro-checkout`; Stripe confirms via `ld-stripe-webhook`; store purchases are verified by `ld-iap-verify`. The server, not the client, decides entitlement. Client caches only speed up UI (`cachedActive`). Secrets live in Supabase and CI secrets, never in the repo or chat.
+
+### 8.7 Multiplayer
+`js/multiplayer.js` runs Versus over PeerJS with ids prefixed `languagedash1-`; `RUN_END_REASONS` (opponent_forfeit, match_decided, disconnected, ...) in `js/game/enginedefs.js` describe outcomes. Both peers must deal the same deck (deterministic `buildDeck`) and the same seed. `ranked.js` adds server matchmaking and server-settled trophies; the room code is the rendezvous. Peer messages are remote content: validate shape before use.
+
+## 9. Build, CI and release
+
+- `npm run lint` (eslint, zero warnings), `npm run typecheck` (two tsc passes), `npm test` (vitest), `npm run validate:deck`, `npm run build`, `npm run test:e2e` (Playwright, not a merge gate). Coverage has a floor in `vitest.config.js`.
+- CI is `.github/workflows/ci.yml`: install, then lint, typecheck, validate-deck, test (coverage), build in parallel; e2e runs separately. Other workflows: `deploy.yml` (Pages), `android.yml`, `android-aab.yml`, `ios.yml` (do not run), `keepalive.yml`. The push trigger still names the stale branch `ccr-bd150d31-nr1rph` beside `main`; pull requests target `main`.
+- `vite.config.js` injects a Content-Security-Policy meta tag built by `tools/csp.mjs` (it allows the Supabase URL plus Sentry/PostHog hosts from `monitoringHosts()`); a new third-party host must be added there or it is blocked in production. It also stamps `public/sw.js` with a build id (`__BUILD_ID__`), so the service-worker cache is new every deploy.
+- Typecheck catches option-shape mismatches such as `getFriendScores(options)` needing `season` in its JSDoc type. When you add an option to a function, update the JSDoc type, or CI fails.
+- A vitest "worker RPC timeout" with all tests passing is a known flake: one re-run is acceptable.
+- Mobile: `tools/build-app.mjs`, `npm run app:android`; iOS only via Codemagic. `capacitor.config.json` defines the app id; do not change it casually.
+- Deploy order for backend changes (from `docs/BACKEND_AND_PAYMENTS.md`): migration, then edge functions, then secrets, then client. Nothing touches the shared Supabase project without a reviewed diff.
+
+## 10. Known gotchas and traps
+
+1. `storage.set` unknown key writes a top-level phantom field silently; it then syncs.
+2. Keys held in constants must be prefixed too; the silo test covers `*KEY*` constants only, so name them that way.
+3. Changing `buildDeck` randomness changes historic Daily/challenge/Versus deals.
+4. `finalizeRun` and `finalizeFlashcardSession` must stay idempotent; score submission is retried, so server and client both assume duplicates.
+5. `platformaudit.test.js` bans `location.origin` outside `native.js`, `publicurl.js` and `multiplayer.js`. Use `appPublicUrl()` / `getAuthRedirectUrl()`. A payment-redirect check that used `location.origin` broke this in PR 76; `isPaymentUrl` is now Stripe-only.
+6. Deep-link scheme is `com.pathomnemonic.languagedash://`; tests that use `languagedash://` pass nothing real.
+7. Membership unknown is not "not a member" (section 6.1 rule 2).
+8. `ld-migrate`: `tools/ld-migrate/test-local.mjs` has 3 pre-existing failing checks (u1 and u3 around deletion and rejoin), identical with or without recent changes. Do not assume you broke them.
+9. Generated word tables in `js/lang/data/` are excluded from some scans; edit `data/words/*.json` and regenerate.
+10. `ui.show` has side effects (gates, dot clearing, Home refit); calling `classList` toggles yourself skips them.
+11. Overlays not listed in `handleNativeBack` are invisible to Android back.
+12. `?debug=1` hooks are live on `main` production builds (fixed on `handoff-batch-2`).
+13. Wrong deep-link or payment URLs must fail closed. Do not add open redirects or accept arbitrary hosts.
+14. Standing business constraints that affect code: the Ko-fi page is reserved for another project; no auto-localization; no paid reviewers or testers.
+
+## 11. Tests: how to read and extend them
+
+- `tests/unit` is vitest on jsdom, one file per concern. Contract guards worth knowing: `silo.test.js` (isolation), `contracts.test.js` (architecture rules), `database.test.js` and `dbprivileges.test.js` (SQL), `edgefunctions.test.js`, `membership.test.js`, `cloudsync.test.js`, `crosstab.test.js`, `backup.test.js`, `features.test.js`, `errors.test.js`, `platformaudit.test.js`, `applenativesignin.test.js` (needs an `rpc` mock and membership state), `friendsbackend.test.js`.
+- When you add a gated RPC call, mock `rpc` and membership in the test; an unmocked client resolves "Not signed in".
+- `tests/e2e` (Playwright, Chromium) covers gameplay, layout, a11y/axe, CSP, console cleanliness, offline and interruptions. Build with the flags the spec needs.
+- `tools/savefuzz.mjs`, `savemutate.mjs`, `invariants.mjs`, `soak.mjs`, `chaos.mjs` stress storage and run logic outside CI.
+
+## 12. How to review a slice using this brief
+
+1. Find the owner of the concern (section 2). If the change lands outside the owner, it is probably wrong.
+2. Check each invariant in sections 5 to 7 that the slice touches: idempotency, membership, silo, fail-closed, no raw remote HTML, enums over literals.
+3. Check both sides of any `ld:` event or engine event you rename.
+4. Check that a new third-party host is in `tools/csp.mjs`, a new key has the `ld_` prefix, a new overlay is in `handleNativeBack`, a new option is in its JSDoc type.
+5. For anything under `database/`, `supabase/`, `.github/`, `codemagic.yaml` or payments: flag it for explicit human review; do not assume it is safe to apply.
