@@ -134,14 +134,14 @@ Decision rules (read before touching): no remote, push unless local is fresh; lo
 
 Custom cards ride along inside the save as `customCards` unless the JSON exceeds `MAX_CARDS_SYNC_BYTES` (450,000). `_deckGuard` refuses a push that would replace a cloud save holding a deck with one that omits it, because the backup is itself overwritten by later pushes. `_applyingCards` stops pulled cards from retriggering a push.
 
-Trap: `META_KEY = 'bd_cloud_meta'` in `cloudsync.js` is a leftover of the sibling app and is not prefixed `ld_`. Both apps share the origin, so if Dx Dash uses the same literal, each overwrites the other's last-sync record (userId and `remoteUpdatedAt`), which can make `decideSync` return `conflict`, `pull` or `noop` wrongly. `tests/unit/silo.test.js` does not catch it because its scan only matches `getItem('literal')` calls and this key goes through a constant. Fix (when approved): rename to an `ld_` key with a one-time read of the old key; add the constant to the silo test.
+History: the last-sync record key was once `bd_cloud_meta`, an unprefixed leftover shared with the sibling app on the same origin. It is now `ld_cloud_meta` (`META_KEY` in `cloudsync.js`). The old key is deliberately neither read nor deleted, because it may belong to Dx Dash; a device with no record falls back to `decideSync`'s "never synced together" branch (adopt if identical, otherwise ask the player once).
 
 ## 7. Shared-origin silo rules (non-negotiable)
 
 Language Dash and Dx Dash share the GitHub Pages origin, so they share `localStorage`, `sessionStorage`, IndexedDB, Cache Storage and the service-worker scope root. Therefore:
 - Save key: `langdash_save_v1@<site path>` (`storageKeyFor`). Other keys start with `ld_` or `langdash`.
 - DOM events start with `ld:`. Caches are named `language-dash-*` and `sw.js` deletes only those. Supabase auth `storageKey` is `langdash-auth`. PeerJS ids use prefix `languagedash1-`. Backup files carry `app: 'language-dash'` and are rejected otherwise.
-- Never introduce identifiers starting `dx_`, `dx:`, `dx-dash`, `buzzword_`, `buzzword-dash`. `tests/unit/silo.test.js` fails the build if they appear, and scans storage-key literals for the prefix. Constants bypass that scan (see the `bd_cloud_meta` trap).
+- Never introduce identifiers starting `dx_`, `dx:`, `dx-dash`, `buzzword_`, `buzzword-dash`. `tests/unit/silo.test.js` fails the build if they appear, and scans storage-key literals for the prefix. A second silo test scans `*KEY*` constants for the same prefix.
 - The backend is shared on purpose: schema `language_dash`, membership and `ld-*` functions keep it separated. Stripe metadata `app = language_dash` separates products and webhooks.
 
 ## 8. Cross-cutting patterns
@@ -187,7 +187,7 @@ Single page, many `.screen` sections. `ui.show(id)` / `ui.goBack()` with a histo
 ## 10. Known gotchas and traps
 
 1. `storage.set` unknown key writes a top-level phantom field silently; it then syncs.
-2. `bd_cloud_meta` is an unprefixed leftover key (section 6.2).
+2. Keys held in constants must be prefixed too; the silo test covers `*KEY*` constants only, so name them that way.
 3. Changing `buildDeck` randomness changes historic Daily/challenge/Versus deals.
 4. `finalizeRun` and `finalizeFlashcardSession` must stay idempotent; score submission is retried, so server and client both assume duplicates.
 5. `platformaudit.test.js` bans `location.origin` outside `native.js`, `publicurl.js` and `multiplayer.js`. Use `appPublicUrl()` / `getAuthRedirectUrl()`. A payment-redirect check that used `location.origin` broke this in PR 76; `isPaymentUrl` is now Stripe-only.

@@ -200,7 +200,7 @@ describe('CloudSync carries the player\'s own cards', () => {
     const big = fakeCards(Array.from({ length: 4000 }, (_, i) => ({ ...card(i), tp: 'x'.repeat(200) })));
     const a = makeDeps({ local: played(6), cloud: remote(cloudData), cards: big });
     // this device is already linked to that cloud save, with unsynced local progress
-    localStorage.setItem('bd_cloud_meta', JSON.stringify({ userId: 'u1', remoteUpdatedAt: 't1' }));
+    localStorage.setItem('ld_cloud_meta', JSON.stringify({ userId: 'u1', remoteUpdatedAt: 't1' }));
     a.sync.dirty = true;
     const result = await a.sync.sync();
     expect(result).toBe('error');

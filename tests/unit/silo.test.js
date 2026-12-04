@@ -36,6 +36,18 @@ describe('siloed from Dx Dash', () => {
     expect(bad).toEqual([]);
   });
 
+  it('storage keys held in constants carry the ld_ or langdash prefix too', () => {
+    const bad = [];
+    for (const f of sources) {
+      const src = text(f);
+      const re = /\b(?:var|let|const)\s+([A-Za-z_]*KEY[A-Za-z_]*)\s*=\s*['"]([^'"]+)['"]/g;
+      let m;
+      // only constants that are used as a browser-storage key (API keys are named *KEY too)
+      while ((m = re.exec(src))) if (new RegExp('Item\\(\\s*' + m[1] + '\\b').test(src) && !/^(ld|langdash)/.test(m[2])) bad.push(f.replace(root + '/', '') + ': ' + m[2]);
+    }
+    expect(bad).toEqual([]);
+  });
+
   it('the service worker only ever deletes its own caches', () => {
     const sw = text(join(root, 'public/sw.js'));
     expect(sw).toMatch(/const CACHE = 'language-dash-/);

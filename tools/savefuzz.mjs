@@ -37,7 +37,7 @@ export function parseArgs(argv, env) {
 }
 
 var SCREENS = ['screenHome', 'screenStats', 'screenShop', 'screenQuests', 'screenProfile', 'screenSettings', 'screenMyCards', 'screenCardBrowser', 'screenFlashcard', 'screenExam', 'screenLeaderboard', 'screenCohorts', 'screenImportExport'];
-var AUX_KEYS = ['langdash_custom_words', 'langdash_decks_v1', 'bd_cloud_meta', 'langdash_ranked_cache', 'langdash_activity_throttle', 'ld_tts_wps', 'langdash_save_v1_damaged'];
+var AUX_KEYS = ['langdash_custom_words', 'langdash_decks_v1', 'ld_cloud_meta', 'langdash_ranked_cache', 'langdash_activity_throttle', 'ld_tts_wps', 'langdash_save_v1_damaged'];
 var JUNK = ['', '{', 'null', '[]', '{}', '123', '"text"', 'true', '[null,1,"x",{}]', '{"a":{"b":null}}', '\u0000', '{"__proto__":{"polluted":1}}', 'x'.repeat(100000)];
 // "Failed to load resource" and net::ERR are deliberately NOT in this list: they used to swallow every resource
 // failure, including the app's own assets. They are handled in the console listener below, by the failing URL.
