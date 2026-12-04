@@ -2,7 +2,7 @@
 -- Language Dash in a SHARED Supabase project: everything lives in the schema "language_dash". Nothing is created in "public".
 --
 -- GENERATED FILE - do not edit by hand. Regenerate with:   node tools/ld-migrate/generate.mjs
--- Source: database/*.sql (schema.sql=2493b036194c64c2 policies.sql=db83550c982944b2 cohorts.sql=7e178c2d63f078e4 discovery.sql=bca2b4a571e153a5 pro.sql=cec067c3bcfe5ec8 analytics.sql=9e9eaf91481ab26b analytics_views.sql=0eb8c754b59acfa1 lockdown.sql=8652950c3e186272 audit.sql=9aaca59d7da385a4)
+-- Source: database/*.sql (schema.sql=9140cf82766417b6 policies.sql=db83550c982944b2 cohorts.sql=7e178c2d63f078e4 discovery.sql=bca2b4a571e153a5 pro.sql=3debf994633c7d36 referral.sql=7f23a2cea156cb53 pushshare.sql=cd33ac82db2ed864 analytics.sql=9e9eaf91481ab26b analytics_views.sql=0eb8c754b59acfa1 lockdown.sql=1b1f178a90a65b47 audit.sql=610927f862ab8a19)
 -- How it works and how to verify it: docs/SHARED-PROJECT-MIGRATION.md
 --
 -- Safe to run more than once. Runs in ONE transaction; the guard below aborts if search_path did not take effect, so a
@@ -2395,21 +2395,29 @@ GRANT EXECUTE ON FUNCTION my_groups() TO authenticated;
 -- from database/pro.sql
 -- ===================================================================================================================
 
+-- (CREATE SCHEMA language_dash is not carried over: the migration creates the schema in its header.)
+
+
 -- ================================================================
 -- Language Dash Pro: who has it, and the codes that grant it. Safe to run again.
 --
+-- Schema: every object in this file is created in the language_dash schema. Object names are qualified with
+-- language_dash. throughout and every function pins SET search_path = language_dash, pg_temp (the same pin the
+-- generated migration supabase/migrations/20261201000000_language_dash.sql uses), so running this file can never
+-- create or change anything in another app's schema, whatever the caller's own search_path is.
+--
 -- Pro bought in the phone apps lives in the store (Google Play / App Store) and is read from there. This file is for
--- everything else: web payments (a Stripe webhook or you, with the service key, calls pro_grant), promo and
+-- everything else: web payments (a Stripe webhook or you, with the service key, calls language_dash.pro_grant), promo and
 -- ambassador codes, and school or group seats (hand out codes). The app can only ask "do I have Pro?" and "redeem
 -- this code"; it cannot grant itself anything.
 --
 -- Handing out a code (SQL editor):
---   INSERT INTO pro_codes (code, days, max_uses, note) VALUES ('LAUNCH30', 30, 500, 'launch week');
+--   INSERT INTO language_dash.pro_codes (code, days, max_uses, note) VALUES ('LAUNCH30', 30, 500, 'launch week');
 -- Granting by hand / from a webhook (service role):
---   SELECT pro_grant('<user uuid>', 365, 'yearly', 'stripe');
+--   SELECT language_dash.pro_grant('<user uuid>', 365, 'yearly', 'stripe');
 -- ================================================================
 
-CREATE TABLE IF NOT EXISTS pro_entitlements (
+CREATE TABLE IF NOT EXISTS language_dash.pro_entitlements (
   user_id uuid PRIMARY KEY,
   plan text NOT NULL DEFAULT 'pro',
   source text NOT NULL DEFAULT 'manual',
@@ -2419,19 +2427,19 @@ CREATE TABLE IF NOT EXISTS pro_entitlements (
 );
 -- When this stretch of Pro began: kept across renewals, restarted after a lapse or when a trial turns into a purchase.
 -- The monthly Locker gift counts its months from here.
-ALTER TABLE pro_entitlements ADD COLUMN IF NOT EXISTS started_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE language_dash.pro_entitlements ADD COLUMN IF NOT EXISTS started_at timestamptz NOT NULL DEFAULT now();
 -- When the member's Stripe subscription was cancelled (in the app, or in Stripe's portal): from then on nothing more
 -- will be charged, even though the paid time runs on to `until`. delete_my_ld_data blocks deletion only while a
--- subscription is still billing, so it reads this, not `until` alone. Set by pro_set_billing_cancelled; a fresh
+-- subscription is still billing, so it reads this, not `until` alone. Set by language_dash.pro_set_billing_cancelled; a fresh
 -- subscription grant clears it (the subscription is billing again).
-ALTER TABLE pro_entitlements ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
+ALTER TABLE language_dash.pro_entitlements ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
 
 -- Every independent grant of Pro a member holds, one row per (plan, source): a redeemed code, a Stripe subscription,
--- a store purchase, a trial. pro_entitlements above is the summary the app reads (the furthest-reaching grant names
+-- a store purchase, a trial. language_dash.pro_entitlements above is the summary the app reads (the furthest-reaching grant names
 -- it); this ledger is what the grant and revoke functions keep, so taking one grant back (a refunded lifetime, say)
--- can never erase another the member still holds (a code they redeemed). pro_sync_entitlement rebuilds the summary
+-- can never erase another the member still holds (a code they redeemed). language_dash.pro_sync_entitlement rebuilds the summary
 -- from here. Service role only, like the summary.
-CREATE TABLE IF NOT EXISTS pro_grants (
+CREATE TABLE IF NOT EXISTS language_dash.pro_grants (
   user_id uuid NOT NULL,
   plan text NOT NULL,
   source text NOT NULL DEFAULT 'manual',
@@ -2440,14 +2448,14 @@ CREATE TABLE IF NOT EXISTS pro_grants (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, plan, source)
 );
-ALTER TABLE pro_grants ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON pro_grants FROM PUBLIC, anon, authenticated;
+ALTER TABLE language_dash.pro_grants ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON language_dash.pro_grants FROM PUBLIC, anon, authenticated;
 
--- (No backfill statement here: pro_sync_entitlement seeds the ledger from a member's summary row the first
+-- (No backfill statement here: language_dash.pro_sync_entitlement seeds the ledger from a member's summary row the first
 -- time it runs for them, and the live project was seeded with the same insert during the rollout.)
 
 -- Locker items bought with real money (the premium items). One row per member and item; kept for good unless refunded.
-CREATE TABLE IF NOT EXISTS pro_items (
+CREATE TABLE IF NOT EXISTS language_dash.pro_items (
   user_id uuid NOT NULL,
   item_id text NOT NULL CHECK (item_id ~ '^[a-z0-9_]{3,64}$'),
   source text NOT NULL DEFAULT 'stripe',
@@ -2456,10 +2464,10 @@ CREATE TABLE IF NOT EXISTS pro_items (
 );
 -- Which payment bought it, so paying twice for the same item is noticed (and the second payment can be returned) and a
 -- refund of that second payment cannot take away the item the first one paid for.
-ALTER TABLE pro_items ADD COLUMN IF NOT EXISTS payment_ref text;
-ALTER TABLE pro_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE language_dash.pro_items ADD COLUMN IF NOT EXISTS payment_ref text;
+ALTER TABLE language_dash.pro_items ENABLE ROW LEVEL SECURITY;
 
-CREATE TABLE IF NOT EXISTS pro_codes (
+CREATE TABLE IF NOT EXISTS language_dash.pro_codes (
   code text PRIMARY KEY CHECK (code = upper(code) AND code ~ '^[A-Z0-9_-]{4,32}$'),
   days integer NOT NULL CHECK (days BETWEEN 1 AND 3650),
   max_uses integer NOT NULL DEFAULT 1 CHECK (max_uses >= 1),
@@ -2469,15 +2477,15 @@ CREATE TABLE IF NOT EXISTS pro_codes (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS pro_redemptions (
-  code text NOT NULL REFERENCES pro_codes (code) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS language_dash.pro_redemptions (
+  code text NOT NULL REFERENCES language_dash.pro_codes (code) ON DELETE CASCADE,
   user_id uuid NOT NULL,
   redeemed_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (code, user_id)
 );
 
 -- failed guesses per user per hour (stops code guessing)
-CREATE TABLE IF NOT EXISTS pro_attempts (
+CREATE TABLE IF NOT EXISTS language_dash.pro_attempts (
   user_id uuid NOT NULL,
   hour timestamptz NOT NULL,
   n integer NOT NULL DEFAULT 0,
@@ -2485,43 +2493,43 @@ CREATE TABLE IF NOT EXISTS pro_attempts (
 );
 
 -- web payments (Stripe): who paid, which Stripe customer is whose, and which webhook events were already handled
-CREATE TABLE IF NOT EXISTS pro_library (
+CREATE TABLE IF NOT EXISTS language_dash.pro_library (
   user_id uuid PRIMARY KEY,
   source text NOT NULL DEFAULT 'manual',
   granted_at timestamptz NOT NULL DEFAULT now()
 );
 -- the free trial every signed-in (not guest) account gets once
-CREATE TABLE IF NOT EXISTS pro_trials (
+CREATE TABLE IF NOT EXISTS language_dash.pro_trials (
   user_id uuid PRIMARY KEY,
   started_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS pro_stripe_customers (
+CREATE TABLE IF NOT EXISTS language_dash.pro_stripe_customers (
   customer_id text PRIMARY KEY,
   user_id uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS pro_stripe_customers_user ON pro_stripe_customers (user_id);
-CREATE TABLE IF NOT EXISTS pro_stripe_events (
+CREATE INDEX IF NOT EXISTS pro_stripe_customers_user ON language_dash.pro_stripe_customers (user_id);
+CREATE TABLE IF NOT EXISTS language_dash.pro_stripe_events (
   event_id text PRIMARY KEY,
   kind text,
   handled_at timestamptz NOT NULL DEFAULT now()
 );
 
-ALTER TABLE pro_trials ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON pro_trials FROM PUBLIC, anon, authenticated;
-ALTER TABLE pro_library ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pro_stripe_customers ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pro_stripe_events ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON pro_library, pro_stripe_customers, pro_stripe_events FROM PUBLIC, anon, authenticated;
+ALTER TABLE language_dash.pro_trials ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON language_dash.pro_trials FROM PUBLIC, anon, authenticated;
+ALTER TABLE language_dash.pro_library ENABLE ROW LEVEL SECURITY;
+ALTER TABLE language_dash.pro_stripe_customers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE language_dash.pro_stripe_events ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON language_dash.pro_library, language_dash.pro_stripe_customers, language_dash.pro_stripe_events FROM PUBLIC, anon, authenticated;
 
-ALTER TABLE pro_entitlements ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pro_codes ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pro_redemptions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pro_attempts ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON pro_entitlements, pro_codes, pro_redemptions, pro_attempts, pro_items FROM PUBLIC, anon, authenticated;
+ALTER TABLE language_dash.pro_entitlements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE language_dash.pro_codes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE language_dash.pro_redemptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE language_dash.pro_attempts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON language_dash.pro_entitlements, language_dash.pro_codes, language_dash.pro_redemptions, language_dash.pro_attempts, language_dash.pro_items FROM PUBLIC, anon, authenticated;
 
 -- Is the caller a guest (anonymous sign-in, no account)? Guests get no trial: it is the reason to create an account.
-CREATE OR REPLACE FUNCTION pro_is_guest() RETURNS boolean
+CREATE OR REPLACE FUNCTION language_dash.pro_is_guest() RETURNS boolean
 LANGUAGE sql STABLE SET search_path = language_dash, pg_temp AS $$
   SELECT coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false)
 $$;
@@ -2529,54 +2537,54 @@ $$;
 -- Do I have Pro right now? { active, until, plan, source, trial, since, library, trial_available }
 -- (library: I hold the one-time Full Library unlock from before it was withdrawn, which opens every card but not the tools;
 --  trial_available: I have an account, have never had the free trial and have no Pro, so the app may start it)
-CREATE OR REPLACE FUNCTION get_my_pro() RETURNS jsonb
+CREATE OR REPLACE FUNCTION language_dash.get_my_pro() RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-DECLARE me uuid := auth.uid(); r pro_entitlements%ROWTYPE; lib boolean; can_trial boolean; its jsonb;
+DECLARE me uuid := auth.uid(); r language_dash.pro_entitlements%ROWTYPE; lib boolean; can_trial boolean; its jsonb;
 BEGIN
   IF NOT language_dash.is_member() THEN RAISE EXCEPTION 'not_a_member' USING ERRCODE = '42501'; END IF;
   IF me IS NULL THEN RETURN jsonb_build_object('active', false, 'library', false, 'trial_available', false, 'items', '[]'::jsonb, 'signed_in', false); END IF;
-  its := coalesce((SELECT jsonb_agg(item_id ORDER BY created_at) FROM pro_items WHERE user_id = me), '[]'::jsonb);
-  lib := EXISTS (SELECT 1 FROM pro_library WHERE user_id = me);
-  can_trial := NOT pro_is_guest() AND NOT EXISTS (SELECT 1 FROM pro_trials WHERE user_id = me);
-  SELECT * INTO r FROM pro_entitlements WHERE user_id = me;
+  its := coalesce((SELECT jsonb_agg(item_id ORDER BY created_at) FROM language_dash.pro_items WHERE user_id = me), '[]'::jsonb);
+  lib := EXISTS (SELECT 1 FROM language_dash.pro_library WHERE user_id = me);
+  can_trial := NOT language_dash.pro_is_guest() AND NOT EXISTS (SELECT 1 FROM language_dash.pro_trials WHERE user_id = me);
+  SELECT * INTO r FROM language_dash.pro_entitlements WHERE user_id = me;
   IF NOT FOUND OR r.until <= now() THEN RETURN jsonb_build_object('active', false, 'library', lib, 'trial_available', can_trial, 'items', its, 'signed_in', true); END IF;
   RETURN jsonb_build_object('active', true, 'until', r.until, 'plan', r.plan, 'source', r.source, 'trial', r.trial, 'since', r.started_at, 'library', lib, 'trial_available', false, 'items', its, 'signed_in', true);
 END $$;
 
 -- Start my free trial: seven days of Pro, once per account, for a signed-in (not guest) player who has no Pro.
-CREATE OR REPLACE FUNCTION start_my_trial() RETURNS jsonb
+CREATE OR REPLACE FUNCTION language_dash.start_my_trial() RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 DECLARE me uuid := auth.uid(); new_until timestamptz;
 BEGIN
   IF NOT language_dash.is_member() THEN RAISE EXCEPTION 'not_a_member' USING ERRCODE = '42501'; END IF;
   IF me IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'Sign in first.'); END IF;
-  IF pro_is_guest() THEN RETURN jsonb_build_object('ok', false, 'error', 'Create an account to get your free trial.'); END IF;
-  IF EXISTS (SELECT 1 FROM pro_entitlements WHERE user_id = me AND until > now()) THEN RETURN jsonb_build_object('ok', false, 'error', 'You already have Pro.'); END IF;
+  IF language_dash.pro_is_guest() THEN RETURN jsonb_build_object('ok', false, 'error', 'Create an account to get your free trial.'); END IF;
+  IF EXISTS (SELECT 1 FROM language_dash.pro_entitlements WHERE user_id = me AND until > now()) THEN RETURN jsonb_build_object('ok', false, 'error', 'You already have Pro.'); END IF;
   BEGIN
-    INSERT INTO pro_trials (user_id) VALUES (me);
+    INSERT INTO language_dash.pro_trials (user_id) VALUES (me);
   EXCEPTION WHEN unique_violation THEN
     RETURN jsonb_build_object('ok', false, 'error', 'The free trial has already been used.');
   END;
-  new_until := pro_grant_until(me, now() + interval '7 days', 'trial', 'trial', true);
+  new_until := language_dash.pro_grant_until(me, now() + interval '7 days', 'trial', 'trial', true);
   RETURN jsonb_build_object('ok', true, 'until', new_until, 'days', 7);
 END $$;
 
--- Rebuild the pro_entitlements summary from the member's ledger of grants (pro_grants): the summary's until is the
+-- Rebuild the language_dash.pro_entitlements summary from the member's ledger of grants (language_dash.pro_grants): the summary's until is the
 -- furthest any grant reaches, and its plan, source and trial come from that grant. A member whose summary predates
 -- the ledger is seeded from it first, so the summary they hold becomes their first grant and nothing is lost.
 -- started_at follows the summary's own rule: kept across renewals, restarted after a lapse or when a trial turns
 -- into a purchase. cancelled_at is not the ledger's business and is never touched here. Internal: service role only.
-CREATE OR REPLACE FUNCTION pro_sync_entitlement(p_user uuid) RETURNS void
+CREATE OR REPLACE FUNCTION language_dash.pro_sync_entitlement(p_user uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-DECLARE cur pro_entitlements%ROWTYPE; win pro_grants%ROWTYPE; new_started timestamptz;
+DECLARE cur language_dash.pro_entitlements%ROWTYPE; win language_dash.pro_grants%ROWTYPE; new_started timestamptz;
 BEGIN
-  SELECT * INTO cur FROM pro_entitlements WHERE user_id = p_user;
-  IF cur.user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pro_grants WHERE user_id = p_user) THEN
-    INSERT INTO pro_grants (user_id, plan, source, until, trial, updated_at)
+  SELECT * INTO cur FROM language_dash.pro_entitlements WHERE user_id = p_user;
+  IF cur.user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM language_dash.pro_grants WHERE user_id = p_user) THEN
+    INSERT INTO language_dash.pro_grants (user_id, plan, source, until, trial, updated_at)
     VALUES (p_user, cur.plan, cur.source, cur.until, cur.trial, cur.updated_at) ON CONFLICT DO NOTHING;
-    SELECT * INTO cur FROM pro_entitlements WHERE user_id = p_user;
+    SELECT * INTO cur FROM language_dash.pro_entitlements WHERE user_id = p_user;
   END IF;
-  SELECT * INTO win FROM pro_grants WHERE user_id = p_user
+  SELECT * INTO win FROM language_dash.pro_grants WHERE user_id = p_user
     ORDER BY (until > now()) DESC, until DESC, updated_at DESC LIMIT 1;
   IF NOT FOUND THEN RETURN; END IF;
   new_started := CASE
@@ -2584,7 +2592,7 @@ BEGIN
     WHEN cur.until <= now() THEN now()
     WHEN cur.trial AND NOT win.trial THEN now()
     ELSE cur.started_at END;
-  INSERT INTO pro_entitlements AS e (user_id, plan, source, until, trial, updated_at, started_at)
+  INSERT INTO language_dash.pro_entitlements AS e (user_id, plan, source, until, trial, updated_at, started_at)
   VALUES (p_user, win.plan, win.source, win.until, win.trial, now(), new_started)
   ON CONFLICT (user_id) DO UPDATE SET
     plan = excluded.plan, source = excluded.source, until = excluded.until, trial = excluded.trial,
@@ -2592,48 +2600,48 @@ BEGIN
 END $$;
 
 -- Give Pro for some days (adds to what that grant already has left). Service role / SQL editor only.
-CREATE OR REPLACE FUNCTION pro_grant(p_user uuid, p_days integer, p_plan text DEFAULT 'pro', p_source text DEFAULT 'manual', p_trial boolean DEFAULT false) RETURNS timestamptz
+CREATE OR REPLACE FUNCTION language_dash.pro_grant(p_user uuid, p_days integer, p_plan text DEFAULT 'pro', p_source text DEFAULT 'manual', p_trial boolean DEFAULT false) RETURNS timestamptz
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 DECLARE new_until timestamptz; plan_v text := coalesce(p_plan, 'pro'); source_v text := coalesce(p_source, 'manual');
 BEGIN
   IF p_days IS NULL OR p_days < 1 OR p_days > 3650 THEN RAISE EXCEPTION 'days must be 1 to 3650'; END IF;
-  PERFORM pro_sync_entitlement(p_user);
-  INSERT INTO pro_grants AS g (user_id, plan, source, until, trial, updated_at)
+  PERFORM language_dash.pro_sync_entitlement(p_user);
+  INSERT INTO language_dash.pro_grants AS g (user_id, plan, source, until, trial, updated_at)
   VALUES (p_user, plan_v, source_v, now() + make_interval(days => p_days), coalesce(p_trial, false), now())
   ON CONFLICT (user_id, plan, source) DO UPDATE SET
     until = greatest(g.until, now()) + make_interval(days => p_days),
     trial = excluded.trial AND g.until > now(), updated_at = now();
-  -- a fresh subscription grant means the subscription is billing again (see pro_set_billing_cancelled)
+  -- a fresh subscription grant means the subscription is billing again (see language_dash.pro_set_billing_cancelled)
   IF source_v = 'stripe' AND plan_v IN ('monthly', 'yearly', 'pass3m') THEN
-    UPDATE pro_entitlements SET cancelled_at = NULL WHERE user_id = p_user;
+    UPDATE language_dash.pro_entitlements SET cancelled_at = NULL WHERE user_id = p_user;
   END IF;
-  PERFORM pro_sync_entitlement(p_user);
-  SELECT until INTO new_until FROM pro_entitlements WHERE user_id = p_user;
+  PERFORM language_dash.pro_sync_entitlement(p_user);
+  SELECT until INTO new_until FROM language_dash.pro_entitlements WHERE user_id = p_user;
   RETURN new_until;
 END $$;
 
 -- End someone's Pro now: every grant they hold, not just the one the summary happens to name. Service role only.
-CREATE OR REPLACE FUNCTION pro_revoke(p_user uuid) RETURNS void
+CREATE OR REPLACE FUNCTION language_dash.pro_revoke(p_user uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 BEGIN
-  UPDATE pro_grants SET until = now(), updated_at = now() WHERE user_id = p_user;
-  UPDATE pro_entitlements SET until = now(), updated_at = now() WHERE user_id = p_user;
+  UPDATE language_dash.pro_grants SET until = now(), updated_at = now() WHERE user_id = p_user;
+  UPDATE language_dash.pro_entitlements SET until = now(), updated_at = now() WHERE user_id = p_user;
 END $$;
 
 -- Give a member a premium Locker item they paid for (safe to repeat). Service role only.
 -- Returns 'granted' (new), 'already' (the same payment again, or an older item with no payment on record) or 'duplicate'
 -- (they already own it from a DIFFERENT payment: the second payment should be returned).
-DROP FUNCTION IF EXISTS pro_grant_item(uuid, text, text);
-CREATE OR REPLACE FUNCTION pro_grant_item(p_user uuid, p_item text, p_source text DEFAULT 'stripe', p_ref text DEFAULT NULL) RETURNS text
+DROP FUNCTION IF EXISTS language_dash.pro_grant_item(uuid, text, text);
+CREATE OR REPLACE FUNCTION language_dash.pro_grant_item(p_user uuid, p_item text, p_source text DEFAULT 'stripe', p_ref text DEFAULT NULL) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 DECLARE had text; have boolean;
 BEGIN
-  INSERT INTO pro_items (user_id, item_id, source, payment_ref) VALUES (p_user, p_item, coalesce(p_source, 'stripe'), p_ref)
+  INSERT INTO language_dash.pro_items (user_id, item_id, source, payment_ref) VALUES (p_user, p_item, coalesce(p_source, 'stripe'), p_ref)
   ON CONFLICT (user_id, item_id) DO NOTHING;
   IF FOUND THEN RETURN 'granted'; END IF;
-  SELECT payment_ref INTO had FROM pro_items WHERE user_id = p_user AND item_id = p_item;
+  SELECT payment_ref INTO had FROM language_dash.pro_items WHERE user_id = p_user AND item_id = p_item;
   IF had IS NULL THEN
-    UPDATE pro_items SET payment_ref = p_ref WHERE user_id = p_user AND item_id = p_item;
+    UPDATE language_dash.pro_items SET payment_ref = p_ref WHERE user_id = p_user AND item_id = p_item;
     RETURN 'already';
   END IF;
   IF p_ref IS NULL OR p_ref = had THEN RETURN 'already'; END IF;
@@ -2642,41 +2650,388 @@ END $$;
 
 -- Take back a premium item after a full refund. Service role only.
 -- With p_ref, only if that payment is the one that bought it (the refund of a duplicate payment must not take the item).
-DROP FUNCTION IF EXISTS pro_revoke_item(uuid, text);
-CREATE OR REPLACE FUNCTION pro_revoke_item(p_user uuid, p_item text, p_ref text DEFAULT NULL) RETURNS void
+DROP FUNCTION IF EXISTS language_dash.pro_revoke_item(uuid, text);
+CREATE OR REPLACE FUNCTION language_dash.pro_revoke_item(p_user uuid, p_item text, p_ref text DEFAULT NULL) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-  DELETE FROM pro_items WHERE user_id = p_user AND item_id = p_item AND (p_ref IS NULL OR payment_ref IS NULL OR payment_ref = p_ref);
+  DELETE FROM language_dash.pro_items WHERE user_id = p_user AND item_id = p_item AND (p_ref IS NULL OR payment_ref IS NULL OR payment_ref = p_ref);
 $$;
 
 -- Does this member already own this premium item? Service role only (the checkout function uses it to stop a double purchase).
-CREATE OR REPLACE FUNCTION pro_has_item(p_user uuid, p_item text) RETURNS boolean
+CREATE OR REPLACE FUNCTION language_dash.pro_has_item(p_user uuid, p_item text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-  SELECT EXISTS (SELECT 1 FROM pro_items WHERE user_id = p_user AND item_id = p_item);
+  SELECT EXISTS (SELECT 1 FROM language_dash.pro_items WHERE user_id = p_user AND item_id = p_item);
 $$;
 
 -- Take back only a particular plan (a refunded lifetime must not end a subscription the same person also holds —
 -- nor a code grant, nor anything else in the ledger: only that plan's grants end, and the summary is rebuilt from
 -- what remains). Service role only.
-CREATE OR REPLACE FUNCTION pro_revoke_plan(p_user uuid, p_plan text) RETURNS void
+CREATE OR REPLACE FUNCTION language_dash.pro_revoke_plan(p_user uuid, p_plan text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 BEGIN
-  PERFORM pro_sync_entitlement(p_user);
-  UPDATE pro_grants SET until = now(), updated_at = now() WHERE user_id = p_user AND plan = p_plan;
-  PERFORM pro_sync_entitlement(p_user);
+  PERFORM language_dash.pro_sync_entitlement(p_user);
+  UPDATE language_dash.pro_grants SET until = now(), updated_at = now() WHERE user_id = p_user AND plan = p_plan;
+  PERFORM language_dash.pro_sync_entitlement(p_user);
 END $$;
 
 -- Record that a member's Stripe subscription was cancelled (true) or is billing again (false). The paid time in
 -- `until` does not change: only the "still billing" fact that delete_my_ld_data checks. Called by the checkout
 -- function after it cancels in Stripe, and by the webhook when Stripe reports a cancellation (or an undo).
 -- Service role only.
-CREATE OR REPLACE FUNCTION pro_set_billing_cancelled(p_user uuid, p_cancelled boolean) RETURNS void
+CREATE OR REPLACE FUNCTION language_dash.pro_set_billing_cancelled(p_user uuid, p_cancelled boolean) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-  UPDATE pro_entitlements SET cancelled_at = CASE WHEN coalesce(p_cancelled, false) THEN now() ELSE NULL END, updated_at = now()
+  UPDATE language_dash.pro_entitlements SET cancelled_at = CASE WHEN coalesce(p_cancelled, false) THEN now() ELSE NULL END, updated_at = now()
   WHERE user_id = p_user;
 $$;
 
 -- Forget a member's payment records when their account is deleted (these tables hold a user id but, unlike the rest of the
 -- app's data, do not cascade from the login). Service role / the delete function only.
+CREATE OR REPLACE FUNCTION language_dash.pro_forget_user(p_user uuid) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+BEGIN
+  DELETE FROM language_dash.pro_entitlements WHERE user_id = p_user;
+  DELETE FROM language_dash.pro_grants WHERE user_id = p_user;
+  DELETE FROM language_dash.pro_items WHERE user_id = p_user;
+  DELETE FROM language_dash.pro_library WHERE user_id = p_user;
+  DELETE FROM language_dash.pro_trials WHERE user_id = p_user;
+  DELETE FROM language_dash.pro_redemptions WHERE user_id = p_user;
+  DELETE FROM language_dash.pro_attempts WHERE user_id = p_user;
+  DELETE FROM language_dash.pro_stripe_customers WHERE user_id = p_user;
+  DELETE FROM language_dash.apple_tokens WHERE user_id = p_user;
+  DELETE FROM language_dash.pro_store_purchases WHERE user_id = p_user;
+END $$;
+
+-- The Sign in with Apple token of an account, kept only so that removing the sign-in can revoke it (an App Store rule).
+-- Service role only. It is removed by language_dash.pro_forget_user when the sign-in itself is removed. Deleting only the Language
+-- Dash data (delete_my_ld_data) deliberately keeps it: the login still exists afterwards, and a later sign-in removal
+-- still has to be able to revoke it.
+CREATE TABLE IF NOT EXISTS language_dash.apple_tokens (
+  user_id uuid PRIMARY KEY,
+  refresh_token text NOT NULL,
+  saved_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE language_dash.apple_tokens ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON language_dash.apple_tokens FROM PUBLIC, anon, authenticated;
+CREATE OR REPLACE FUNCTION language_dash.apple_token_save(p_user uuid, p_token text) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+  INSERT INTO language_dash.apple_tokens (user_id, refresh_token) VALUES (p_user, p_token)
+  ON CONFLICT (user_id) DO UPDATE SET refresh_token = excluded.refresh_token, saved_at = now();
+$$;
+CREATE OR REPLACE FUNCTION language_dash.apple_token_get(p_user uuid) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+  SELECT refresh_token FROM language_dash.apple_tokens WHERE user_id = p_user;
+$$;
+REVOKE ALL ON FUNCTION language_dash.apple_token_save(uuid, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.apple_token_get(uuid) FROM PUBLIC, anon, authenticated;
+
+-- Purchases made through Google Play or the App Store and checked with them (supabase/functions/iap-verify). One purchase
+-- belongs to one account: the first account to present it keeps it. Service role only.
+CREATE TABLE IF NOT EXISTS language_dash.pro_store_purchases (
+  platform text NOT NULL CHECK (platform IN ('android', 'ios')),
+  store_key text NOT NULL,
+  user_id uuid NOT NULL,
+  product_id text NOT NULL,
+  expires_at timestamptz,
+  revoked boolean NOT NULL DEFAULT false,
+  verified_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (platform, store_key)
+);
+ALTER TABLE language_dash.pro_store_purchases ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON language_dash.pro_store_purchases FROM PUBLIC, anon, authenticated;
+
+-- Record a checked purchase for an account. 'ok' (new, or the same account again), or 'other_account' when a different
+-- account already holds this purchase.
+CREATE OR REPLACE FUNCTION language_dash.pro_store_claim(p_platform text, p_key text, p_user uuid, p_product text, p_expires timestamptz, p_revoked boolean) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+DECLARE owner uuid;
+BEGIN
+  SELECT user_id INTO owner FROM language_dash.pro_store_purchases WHERE platform = p_platform AND store_key = p_key FOR UPDATE;
+  IF FOUND THEN
+    IF owner <> p_user THEN RETURN 'other_account'; END IF;
+    UPDATE language_dash.pro_store_purchases SET expires_at = p_expires, revoked = coalesce(p_revoked, false), verified_at = now(), product_id = p_product
+    WHERE platform = p_platform AND store_key = p_key;
+    RETURN 'ok';
+  END IF;
+  BEGIN
+    INSERT INTO language_dash.pro_store_purchases (platform, store_key, user_id, product_id, expires_at, revoked) VALUES (p_platform, p_key, p_user, p_product, p_expires, coalesce(p_revoked, false));
+  EXCEPTION WHEN unique_violation THEN
+    RETURN 'other_account';  -- (someone claimed it between the check and the insert)
+  END;
+  RETURN 'ok';
+END $$;
+REVOKE ALL ON FUNCTION language_dash.pro_store_claim(text, text, uuid, text, timestamptz, boolean) FROM PUBLIC, anon, authenticated;
+
+-- Redeem a code: { ok, until } or { ok: false, error }. Ten wrong guesses an hour is the limit.
+CREATE OR REPLACE FUNCTION language_dash.redeem_pro_code(p_code text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+DECLARE
+  me uuid := auth.uid();
+  c language_dash.pro_codes%ROWTYPE;
+  h timestamptz := date_trunc('hour', now());
+  tries integer;
+  new_until timestamptz;
+BEGIN
+  IF NOT language_dash.is_member() THEN RAISE EXCEPTION 'not_a_member' USING ERRCODE = '42501'; END IF;
+  IF me IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'Sign in first.'); END IF;
+  -- a code is tied to one real account (an email and a password), never to a guest, so it cannot be passed around
+  IF language_dash.pro_is_guest() THEN RETURN jsonb_build_object('ok', false, 'error', 'Create a free account first (Friends → Account), so the code is tied to you.'); END IF;
+  INSERT INTO language_dash.pro_attempts (user_id, hour, n) VALUES (me, h, 0) ON CONFLICT DO NOTHING;
+  SELECT n INTO tries FROM language_dash.pro_attempts WHERE user_id = me AND hour = h;
+  IF tries >= 10 THEN RETURN jsonb_build_object('ok', false, 'error', 'Too many tries. Please wait an hour.'); END IF;
+  SELECT * INTO c FROM language_dash.pro_codes WHERE code = upper(trim(coalesce(p_code, ''))) FOR UPDATE;
+  IF NOT FOUND OR (c.expires_at IS NOT NULL AND c.expires_at < now()) OR c.used >= c.max_uses THEN
+    UPDATE language_dash.pro_attempts SET n = n + 1 WHERE user_id = me AND hour = h;
+    RETURN jsonb_build_object('ok', false, 'error', 'That code is not valid.');
+  END IF;
+  IF EXISTS (SELECT 1 FROM language_dash.pro_redemptions WHERE code = c.code AND user_id = me) THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'You already used that code.');
+  END IF;
+  INSERT INTO language_dash.pro_redemptions (code, user_id) VALUES (c.code, me);
+  UPDATE language_dash.pro_codes SET used = used + 1 WHERE code = c.code;
+  new_until := language_dash.pro_grant(me, c.days, 'pro', 'code', false);
+  RETURN jsonb_build_object('ok', true, 'until', new_until, 'days', c.days);
+END $$;
+
+-- Set Pro to last until an exact moment (a web subscription: the end of the period just paid). Never shortens a longer
+-- lifetime or code grant: the grant is recorded in the ledger under its own (plan, source), and the summary keeps
+-- whichever grant reaches furthest. Service role only.
+CREATE OR REPLACE FUNCTION language_dash.pro_grant_until(p_user uuid, p_until timestamptz, p_plan text DEFAULT 'pro', p_source text DEFAULT 'stripe', p_trial boolean DEFAULT false) RETURNS timestamptz
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+DECLARE new_until timestamptz; plan_v text := coalesce(p_plan, 'pro'); source_v text := coalesce(p_source, 'stripe');
+BEGIN
+  IF p_until IS NULL OR p_until > now() + interval '3651 days' THEN RAISE EXCEPTION 'until is out of range'; END IF;
+  PERFORM language_dash.pro_sync_entitlement(p_user);
+  INSERT INTO language_dash.pro_grants AS g (user_id, plan, source, until, trial, updated_at)
+  VALUES (p_user, plan_v, source_v, p_until, coalesce(p_trial, false), now())
+  ON CONFLICT (user_id, plan, source) DO UPDATE SET
+    until = greatest(g.until, excluded.until),
+    trial = CASE WHEN excluded.until >= g.until THEN excluded.trial ELSE g.trial END, updated_at = now();
+  PERFORM language_dash.pro_sync_entitlement(p_user);
+  -- a subscription grant that ends up naming the summary means that subscription is the live one: it is billing
+  -- again, so any recorded cancellation no longer holds (the summary's plan and source are the winning grant's,
+  -- and (plan, source) is the ledger key, so this can only be this grant)
+  IF source_v = 'stripe' AND plan_v IN ('monthly', 'yearly', 'pass3m')
+     AND EXISTS (SELECT 1 FROM language_dash.pro_entitlements WHERE user_id = p_user AND plan = plan_v AND source = source_v) THEN
+    UPDATE language_dash.pro_entitlements SET cancelled_at = NULL WHERE user_id = p_user;
+  END IF;
+  SELECT until INTO new_until FROM language_dash.pro_entitlements WHERE user_id = p_user;
+  RETURN new_until;
+END $$;
+
+-- The one-time Full Library unlock (every card, no tools). Service role only.
+CREATE OR REPLACE FUNCTION language_dash.pro_grant_library(p_user uuid, p_source text DEFAULT 'stripe') RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+  INSERT INTO language_dash.pro_library (user_id, source) VALUES (p_user, coalesce(p_source, 'stripe')) ON CONFLICT (user_id) DO NOTHING;
+$$;
+
+-- Take a refunded Full Library unlock back. Service role only.
+CREATE OR REPLACE FUNCTION language_dash.pro_revoke_library(p_user uuid) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+  DELETE FROM language_dash.pro_library WHERE user_id = p_user;
+$$;
+
+-- Remember that a Stripe customer is this player, and which Stripe user a renewal belongs to. Service role only.
+CREATE OR REPLACE FUNCTION language_dash.pro_link_customer(p_customer text, p_user uuid) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+  INSERT INTO language_dash.pro_stripe_customers (customer_id, user_id) VALUES (p_customer, p_user) ON CONFLICT (customer_id) DO NOTHING;
+$$;
+CREATE OR REPLACE FUNCTION language_dash.pro_customer_user(p_customer text) RETURNS uuid
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+  SELECT user_id FROM language_dash.pro_stripe_customers WHERE customer_id = p_customer;
+$$;
+CREATE OR REPLACE FUNCTION language_dash.pro_user_customer(p_user uuid) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+  SELECT customer_id FROM language_dash.pro_stripe_customers WHERE user_id = p_user ORDER BY created_at DESC LIMIT 1;
+$$;
+
+-- True the first time an event id is seen, false for a repeat (Stripe sends some events more than once). Service role only.
+CREATE OR REPLACE FUNCTION language_dash.pro_event_once(p_event text, p_kind text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+BEGIN
+  INSERT INTO language_dash.pro_stripe_events (event_id, kind) VALUES (p_event, p_kind);
+  RETURN true;
+EXCEPTION WHEN unique_violation THEN
+  RETURN false;
+END $$;
+
+REVOKE ALL ON FUNCTION language_dash.pro_grant_until(uuid, timestamptz, text, text, boolean) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_grant_library(uuid, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_revoke_library(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_link_customer(text, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_customer_user(text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_user_customer(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_event_once(text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.get_my_pro() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_grant(uuid, integer, text, text, boolean) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_revoke(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_revoke_plan(uuid, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_sync_entitlement(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_set_billing_cancelled(uuid, boolean) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_grant_item(uuid, text, text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_revoke_item(uuid, text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_has_item(uuid, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_forget_user(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.redeem_pro_code(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION language_dash.get_my_pro() TO authenticated;
+REVOKE ALL ON FUNCTION language_dash.start_my_trial() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION language_dash.start_my_trial() TO authenticated;
+GRANT EXECUTE ON FUNCTION language_dash.redeem_pro_code(text) TO authenticated;
+
+-- Make a code (owner only: run it in the Supabase SQL editor). It returns the code to hand to one person:
+--   SELECT language_dash.pro_make_code(p_days => 90, p_note => 'reviewer: Jane at Example');
+-- Each code works once, for one account with a login, then it is spent. Give p_max_uses > 1 only for a deliberate group
+-- code (a class), and p_expires_days to make it lapse. Pass p_code to choose the words yourself.
+CREATE OR REPLACE FUNCTION language_dash.pro_make_code(p_days integer, p_note text DEFAULT NULL, p_max_uses integer DEFAULT 1, p_expires_days integer DEFAULT NULL, p_code text DEFAULT NULL) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+DECLARE c text; h text;
+BEGIN
+  IF p_code IS NOT NULL THEN
+    c := upper(trim(p_code));
+  ELSE
+    h := upper(md5(random()::text || clock_timestamp()::text || txid_current()::text));
+    c := 'DX-' || substr(h, 1, 4) || '-' || substr(h, 5, 4) || '-' || substr(h, 9, 4);
+  END IF;
+  INSERT INTO language_dash.pro_codes (code, days, max_uses, expires_at, note)
+  VALUES (c, p_days, coalesce(p_max_uses, 1), CASE WHEN p_expires_days IS NULL THEN NULL ELSE now() + make_interval(days => p_expires_days) END, p_note);
+  RETURN c;
+END $$;
+
+-- Owner views: who has Pro, and how codes are doing
+CREATE OR REPLACE VIEW language_dash.pro_v_active AS
+SELECT plan, source, trial, count(*) AS users, min(until) AS first_ends, max(until) AS last_ends
+FROM language_dash.pro_entitlements WHERE until > now() GROUP BY 1, 2, 3 ORDER BY users DESC;
+
+CREATE OR REPLACE VIEW language_dash.pro_v_codes AS
+SELECT code, days, max_uses, used, expires_at, note, created_at FROM language_dash.pro_codes ORDER BY created_at DESC;
+
+-- who used which code, and when
+CREATE OR REPLACE VIEW language_dash.pro_v_redemptions AS
+SELECT r.code, c.note, c.days, r.user_id, r.redeemed_at FROM language_dash.pro_redemptions r JOIN language_dash.pro_codes c USING (code) ORDER BY r.redeemed_at DESC;
+
+-- which premium items sell, and whether any were bought twice
+CREATE OR REPLACE VIEW language_dash.pro_v_items AS
+SELECT item_id, source, count(*) AS owners, min(created_at) AS first_sold, max(created_at) AS last_sold
+FROM language_dash.pro_items GROUP BY 1, 2 ORDER BY owners DESC;
+
+-- phone-store purchases checked with Google Play / the App Store
+CREATE OR REPLACE VIEW language_dash.pro_v_store AS
+SELECT platform, product_id, count(*) AS purchases, count(*) FILTER (WHERE revoked) AS refunded, max(verified_at) AS last_checked
+FROM language_dash.pro_store_purchases GROUP BY 1, 2 ORDER BY purchases DESC;
+
+-- webhook events handled in the last week (a quiet list on a day with sales means the webhook is not arriving)
+CREATE OR REPLACE VIEW language_dash.pro_v_recent_events AS
+SELECT kind, count(*) AS handled, max(handled_at) AS last_seen
+FROM language_dash.pro_stripe_events WHERE handled_at > now() - interval '7 days' GROUP BY 1 ORDER BY last_seen DESC;
+
+REVOKE ALL ON language_dash.pro_v_active, language_dash.pro_v_codes, language_dash.pro_v_redemptions, language_dash.pro_v_items, language_dash.pro_v_store, language_dash.pro_v_recent_events FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION language_dash.pro_make_code(integer, text, integer, integer, text) FROM PUBLIC, anon, authenticated;
+
+-- ===================================================================================================================
+-- from database/referral.sql
+-- ===================================================================================================================
+
+-- ================================================================
+-- Language Dash referrals: invite a friend, and you both get a month of Pro. Safe to run again.
+--
+-- Every signed-in player has one referral code (12 hex characters, so it survives the share link cleaning in
+-- js/analytics/attribution.js unchanged, and its length keeps it apart from the 10 character install hash). Share
+-- links carry it as ?r=<code>. When a new player signs up through the link and their account claims the code, BOTH
+-- sides are granted 30 days of Pro through pro_grant (source 'referral'): the friend who shared, and the friend
+-- who joined. One claim per account, ever: a player can only be the referred side once.
+--
+-- The app can only ask for its own code and claim a friend's; it cannot grant itself anything. The tables are
+-- closed to everyone, like the Pro tables in pro.sql.
+-- ================================================================
+
+CREATE TABLE IF NOT EXISTS referral_codes (
+  user_id uuid PRIMARY KEY,
+  code text NOT NULL UNIQUE CHECK (code ~ '^[0-9a-f]{12}$'),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS referrals (
+  referred_user_id uuid PRIMARY KEY,
+  referrer_user_id uuid NOT NULL,
+  code text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS referrals_referrer ON referrals (referrer_user_id);
+
+ALTER TABLE referral_codes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE referrals ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON referral_codes, referrals FROM PUBLIC, anon, authenticated;
+
+-- My referral code, and how it is doing: { ok, code, joined, earned_days } or { ok: false, error }.
+-- The code is made on the first call and never changes. joined counts the friends who joined through it;
+-- earned_days is 30 for each of them (the month of Pro each join granted).
+CREATE OR REPLACE FUNCTION my_referral() RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+DECLARE me uuid := auth.uid(); my_code text; j integer; i integer;
+BEGIN
+  IF NOT language_dash.is_member() THEN RAISE EXCEPTION 'not_a_member' USING ERRCODE = '42501'; END IF;
+  IF me IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'Sign in first.'); END IF;
+  -- a referral belongs to one real account (an email and a password), never to a guest
+  IF pro_is_guest() THEN RETURN jsonb_build_object('ok', false, 'error', 'Create a free account first (Friends → Account), so your referral code is tied to you.'); END IF;
+  SELECT code INTO my_code FROM referral_codes WHERE user_id = me;
+  IF NOT FOUND THEN
+    FOR i IN 1..10 LOOP
+      my_code := substr(md5(random()::text || clock_timestamp()::text || txid_current()::text), 1, 12);
+      BEGIN
+        INSERT INTO referral_codes (user_id, code) VALUES (me, my_code);
+        EXIT;
+      EXCEPTION WHEN unique_violation THEN
+        -- either this account got its code from a call racing this one (keep that code), or the code itself
+        -- collided with someone else's (try a fresh one)
+        SELECT code INTO my_code FROM referral_codes WHERE user_id = me;
+        IF FOUND THEN EXIT; END IF;
+      END;
+    END LOOP;
+  END IF;
+  SELECT count(*) INTO j FROM referrals WHERE referrer_user_id = me;
+  RETURN jsonb_build_object('ok', true, 'code', my_code, 'joined', j, 'earned_days', 30 * j);
+END $$;
+
+-- Claim a friend's referral code: { ok, days, until } or { ok: false, error }. Both sides get 30 days of Pro.
+-- Ten wrong guesses an hour is the limit (the same pro_attempts guard as redeem_pro_code).
+CREATE OR REPLACE FUNCTION claim_referral(p_code text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
+DECLARE
+  me uuid := auth.uid();
+  clean_code text;
+  referrer uuid;
+  h timestamptz := date_trunc('hour', now());
+  tries integer;
+  new_until timestamptz;
+BEGIN
+  IF NOT language_dash.is_member() THEN RAISE EXCEPTION 'not_a_member' USING ERRCODE = '42501'; END IF;
+  IF me IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'Sign in first.'); END IF;
+  IF pro_is_guest() THEN RETURN jsonb_build_object('ok', false, 'error', 'Create a free account first (Friends → Account), so the reward is tied to you.'); END IF;
+  INSERT INTO pro_attempts (user_id, hour, n) VALUES (me, h, 0) ON CONFLICT DO NOTHING;
+  SELECT n INTO tries FROM pro_attempts WHERE user_id = me AND hour = h;
+  IF tries >= 10 THEN RETURN jsonb_build_object('ok', false, 'error', 'Too many tries. Please wait an hour.'); END IF;
+  clean_code := regexp_replace(lower(coalesce(p_code, '')), '[^0-9a-f]', '', 'g');
+  SELECT user_id INTO referrer FROM referral_codes WHERE code = clean_code;
+  IF NOT FOUND THEN
+    UPDATE pro_attempts SET n = n + 1 WHERE user_id = me AND hour = h;
+    RETURN jsonb_build_object('ok', false, 'error', 'That referral code is not valid.');
+  END IF;
+  IF referrer = me THEN RETURN jsonb_build_object('ok', false, 'error', 'That is your own referral code.'); END IF;
+  IF EXISTS (SELECT 1 FROM referrals WHERE referred_user_id = me) THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'You have already joined through a friend.');
+  END IF;
+  BEGIN
+    INSERT INTO referrals (referred_user_id, referrer_user_id, code) VALUES (me, referrer, clean_code);
+  EXCEPTION WHEN unique_violation THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'You have already joined through a friend.');
+  END;
+  PERFORM pro_grant(referrer, 30, 'pro', 'referral', false);
+  new_until := pro_grant(me, 30, 'pro', 'referral', false);
+  RETURN jsonb_build_object('ok', true, 'days', 30, 'until', new_until);
+END $$;
+
+-- Forget a member's payment records when their account is deleted (these tables hold a user id but, unlike the rest of the
+-- app's data, do not cascade from the login). Service role / the delete function only.
+-- (The same function as in pro.sql, with the referral rows added: the player's own code, and every referral
+-- where they were either side.)
 CREATE OR REPLACE FUNCTION pro_forget_user(p_user uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
 BEGIN
@@ -2690,232 +3045,101 @@ BEGIN
   DELETE FROM pro_stripe_customers WHERE user_id = p_user;
   DELETE FROM apple_tokens WHERE user_id = p_user;
   DELETE FROM pro_store_purchases WHERE user_id = p_user;
+  DELETE FROM referral_codes WHERE user_id = p_user;
+  DELETE FROM referrals WHERE referred_user_id = p_user OR referrer_user_id = p_user;
 END $$;
 
--- The Sign in with Apple token of an account, kept only so that removing the sign-in can revoke it (an App Store rule).
--- Service role only. It is removed by pro_forget_user when the sign-in itself is removed. Deleting only the Language
--- Dash data (delete_my_ld_data) deliberately keeps it: the login still exists afterwards, and a later sign-in removal
--- still has to be able to revoke it.
-CREATE TABLE IF NOT EXISTS apple_tokens (
-  user_id uuid PRIMARY KEY,
-  refresh_token text NOT NULL,
-  saved_at timestamptz NOT NULL DEFAULT now()
-);
-ALTER TABLE apple_tokens ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON apple_tokens FROM PUBLIC, anon, authenticated;
-CREATE OR REPLACE FUNCTION apple_token_save(p_user uuid, p_token text) RETURNS void
-LANGUAGE sql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-  INSERT INTO apple_tokens (user_id, refresh_token) VALUES (p_user, p_token)
-  ON CONFLICT (user_id) DO UPDATE SET refresh_token = excluded.refresh_token, saved_at = now();
-$$;
-CREATE OR REPLACE FUNCTION apple_token_get(p_user uuid) RETURNS text
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-  SELECT refresh_token FROM apple_tokens WHERE user_id = p_user;
-$$;
-REVOKE ALL ON FUNCTION apple_token_save(uuid, text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION apple_token_get(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION my_referral() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION claim_referral(text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION pro_forget_user(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION my_referral() TO authenticated;
+GRANT EXECUTE ON FUNCTION claim_referral(text) TO authenticated;
 
--- Purchases made through Google Play or the App Store and checked with them (supabase/functions/iap-verify). One purchase
--- belongs to one account: the first account to present it keeps it. Service role only.
-CREATE TABLE IF NOT EXISTS pro_store_purchases (
-  platform text NOT NULL CHECK (platform IN ('android', 'ios')),
-  store_key text NOT NULL,
-  user_id uuid NOT NULL,
-  product_id text NOT NULL,
-  expires_at timestamptz,
-  revoked boolean NOT NULL DEFAULT false,
-  verified_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (platform, store_key)
-);
-ALTER TABLE pro_store_purchases ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON pro_store_purchases FROM PUBLIC, anon, authenticated;
+-- Owner view: who joined through whom, and when
+CREATE OR REPLACE VIEW referral_v_list AS
+SELECT referred_user_id, referrer_user_id, code, created_at FROM referrals ORDER BY created_at DESC;
 
--- Record a checked purchase for an account. 'ok' (new, or the same account again), or 'other_account' when a different
--- account already holds this purchase.
-CREATE OR REPLACE FUNCTION pro_store_claim(p_platform text, p_key text, p_user uuid, p_product text, p_expires timestamptz, p_revoked boolean) RETURNS text
+REVOKE ALL ON referral_v_list FROM PUBLIC, anon, authenticated;
+
+-- ===================================================================================================================
+-- from database/pushshare.sql
+-- ===================================================================================================================
+
+-- ================================================================
+-- Language Dash push producers: the server side of the fleet push and share plan (app_id 'languagedash').
+-- Safe to run again.
+--
+-- Nothing here sends anything. Producers write one row per event into the shared foundation outbox
+-- (public.notification_outbox, owned by the push and share foundation on this project); the send-push
+-- dispatcher is the only thing that ever delivers, and it enforces each player's notification_preferences
+-- before sending. Two events exist:
+--
+--   referral.credited  — a friend joined through a player's referral code and BOTH sides were granted
+--                        30 days of Pro (see referral.sql). The referrer is told, in the app always and
+--                        by push only under their opt in Rewards category (default off, enforced by the
+--                        dispatcher). Written by a trigger on referrals, so it can never be forgotten
+--                        by a client and can never fire twice for the same join.
+--   challenge.received — a player sent a study partner a deck challenge (js/pushshare.js). Written by
+--                        notify_deck_challenge(), called by the sender's app. Opt in category, default
+--                        off in the dispatcher; the row is written either way and suppressed there.
+--
+-- Lock screen text stays generic by design: no names, no codes, no scores in title or body. The route
+-- and the challenge token ride in data, visible only inside the app.
+-- ================================================================
+
+-- One outbox row per referral join, for the referrer. The referrals table's primary key (the referred
+-- account, one claim ever) makes the dedupe key naturally unique; ON CONFLICT keeps a re-run harmless.
+CREATE OR REPLACE FUNCTION referral_credited_push() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-DECLARE owner uuid;
 BEGIN
-  SELECT user_id INTO owner FROM pro_store_purchases WHERE platform = p_platform AND store_key = p_key FOR UPDATE;
-  IF FOUND THEN
-    IF owner <> p_user THEN RETURN 'other_account'; END IF;
-    UPDATE pro_store_purchases SET expires_at = p_expires, revoked = coalesce(p_revoked, false), verified_at = now(), product_id = p_product
-    WHERE platform = p_platform AND store_key = p_key;
-    RETURN 'ok';
-  END IF;
-  BEGIN
-    INSERT INTO pro_store_purchases (platform, store_key, user_id, product_id, expires_at, revoked) VALUES (p_platform, p_key, p_user, p_product, p_expires, coalesce(p_revoked, false));
-  EXCEPTION WHEN unique_violation THEN
-    RETURN 'other_account';  -- (someone claimed it between the check and the insert)
-  END;
-  RETURN 'ok';
+  INSERT INTO public.notification_outbox
+    (app_id, recipient_user_id, category, title, body, data, collapse_key, ttl_seconds, dedupe_key)
+  VALUES
+    ('languagedash', NEW.referrer_user_id, 'referral.credited',
+     'Language Dash', 'A friend joined with your invite. Your Pro reward is waiting in the app.',
+     jsonb_build_object('route', '/ld', 'kind', 'referral.credited'),
+     'referral.credited', 7 * 24 * 3600,
+     'languagedash:referral.credited:' || NEW.referred_user_id::text)
+  ON CONFLICT (dedupe_key) DO NOTHING;
+  RETURN NEW;
 END $$;
-REVOKE ALL ON FUNCTION pro_store_claim(text, text, uuid, text, timestamptz, boolean) FROM PUBLIC, anon, authenticated;
 
--- Redeem a code: { ok, until } or { ok: false, error }. Ten wrong guesses an hour is the limit.
-CREATE OR REPLACE FUNCTION redeem_pro_code(p_code text) RETURNS jsonb
+DROP TRIGGER IF EXISTS referrals_credited_push ON referrals;
+CREATE TRIGGER referrals_credited_push
+  AFTER INSERT ON referrals
+  FOR EACH ROW EXECUTE FUNCTION referral_credited_push();
+
+-- Tell a study partner a deck challenge is waiting for them. Called by the sender's app after the
+-- challenge link exists (the token is the foundation share_links token; resolving it is what validates
+-- the challenge, here it only routes the tap). Returns { ok } or { ok: false, error } like the referral
+-- functions. A player cannot notify themselves, and a token is required so a tap always has somewhere
+-- real to land.
+CREATE OR REPLACE FUNCTION notify_deck_challenge(p_recipient uuid, p_token text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-DECLARE
-  me uuid := auth.uid();
-  c pro_codes%ROWTYPE;
-  h timestamptz := date_trunc('hour', now());
-  tries integer;
-  new_until timestamptz;
+DECLARE me uuid := auth.uid(); tok text;
 BEGIN
   IF NOT language_dash.is_member() THEN RAISE EXCEPTION 'not_a_member' USING ERRCODE = '42501'; END IF;
   IF me IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'Sign in first.'); END IF;
-  -- a code is tied to one real account (an email and a password), never to a guest, so it cannot be passed around
-  IF pro_is_guest() THEN RETURN jsonb_build_object('ok', false, 'error', 'Create a free account first (Friends → Account), so the code is tied to you.'); END IF;
-  INSERT INTO pro_attempts (user_id, hour, n) VALUES (me, h, 0) ON CONFLICT DO NOTHING;
-  SELECT n INTO tries FROM pro_attempts WHERE user_id = me AND hour = h;
-  IF tries >= 10 THEN RETURN jsonb_build_object('ok', false, 'error', 'Too many tries. Please wait an hour.'); END IF;
-  SELECT * INTO c FROM pro_codes WHERE code = upper(trim(coalesce(p_code, ''))) FOR UPDATE;
-  IF NOT FOUND OR (c.expires_at IS NOT NULL AND c.expires_at < now()) OR c.used >= c.max_uses THEN
-    UPDATE pro_attempts SET n = n + 1 WHERE user_id = me AND hour = h;
-    RETURN jsonb_build_object('ok', false, 'error', 'That code is not valid.');
+  IF p_recipient IS NULL OR p_recipient = me THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Choose a study partner to challenge.');
   END IF;
-  IF EXISTS (SELECT 1 FROM pro_redemptions WHERE code = c.code AND user_id = me) THEN
-    RETURN jsonb_build_object('ok', false, 'error', 'You already used that code.');
-  END IF;
-  INSERT INTO pro_redemptions (code, user_id) VALUES (c.code, me);
-  UPDATE pro_codes SET used = used + 1 WHERE code = c.code;
-  new_until := pro_grant(me, c.days, 'pro', 'code', false);
-  RETURN jsonb_build_object('ok', true, 'until', new_until, 'days', c.days);
+  tok := coalesce(trim(p_token), '');
+  IF tok = '' THEN RETURN jsonb_build_object('ok', false, 'error', 'That challenge link is missing.'); END IF;
+  INSERT INTO public.notification_outbox
+    (app_id, recipient_user_id, category, title, body, data, collapse_key, ttl_seconds, dedupe_key)
+  VALUES
+    ('languagedash', p_recipient, 'challenge.received',
+     'Language Dash', 'A friend sent you a word challenge. Open the app to play it.',
+     jsonb_build_object('route', '/ld', 'kind', 'deck_challenge', 'token', tok),
+     'challenge.received', 24 * 3600,
+     'languagedash:challenge.received:' || tok)
+  ON CONFLICT (dedupe_key) DO NOTHING;
+  RETURN jsonb_build_object('ok', true);
 END $$;
 
--- Set Pro to last until an exact moment (a web subscription: the end of the period just paid). Never shortens a longer
--- lifetime or code grant: the grant is recorded in the ledger under its own (plan, source), and the summary keeps
--- whichever grant reaches furthest. Service role only.
-CREATE OR REPLACE FUNCTION pro_grant_until(p_user uuid, p_until timestamptz, p_plan text DEFAULT 'pro', p_source text DEFAULT 'stripe', p_trial boolean DEFAULT false) RETURNS timestamptz
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-DECLARE new_until timestamptz; plan_v text := coalesce(p_plan, 'pro'); source_v text := coalesce(p_source, 'stripe');
-BEGIN
-  IF p_until IS NULL OR p_until > now() + interval '3651 days' THEN RAISE EXCEPTION 'until is out of range'; END IF;
-  PERFORM pro_sync_entitlement(p_user);
-  INSERT INTO pro_grants AS g (user_id, plan, source, until, trial, updated_at)
-  VALUES (p_user, plan_v, source_v, p_until, coalesce(p_trial, false), now())
-  ON CONFLICT (user_id, plan, source) DO UPDATE SET
-    until = greatest(g.until, excluded.until),
-    trial = CASE WHEN excluded.until >= g.until THEN excluded.trial ELSE g.trial END, updated_at = now();
-  PERFORM pro_sync_entitlement(p_user);
-  -- a subscription grant that ends up naming the summary means that subscription is the live one: it is billing
-  -- again, so any recorded cancellation no longer holds (the summary's plan and source are the winning grant's,
-  -- and (plan, source) is the ledger key, so this can only be this grant)
-  IF source_v = 'stripe' AND plan_v IN ('monthly', 'yearly', 'pass3m')
-     AND EXISTS (SELECT 1 FROM pro_entitlements WHERE user_id = p_user AND plan = plan_v AND source = source_v) THEN
-    UPDATE pro_entitlements SET cancelled_at = NULL WHERE user_id = p_user;
-  END IF;
-  SELECT until INTO new_until FROM pro_entitlements WHERE user_id = p_user;
-  RETURN new_until;
-END $$;
-
--- The one-time Full Library unlock (every card, no tools). Service role only.
-CREATE OR REPLACE FUNCTION pro_grant_library(p_user uuid, p_source text DEFAULT 'stripe') RETURNS void
-LANGUAGE sql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-  INSERT INTO pro_library (user_id, source) VALUES (p_user, coalesce(p_source, 'stripe')) ON CONFLICT (user_id) DO NOTHING;
-$$;
-
--- Take a refunded Full Library unlock back. Service role only.
-CREATE OR REPLACE FUNCTION pro_revoke_library(p_user uuid) RETURNS void
-LANGUAGE sql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-  DELETE FROM pro_library WHERE user_id = p_user;
-$$;
-
--- Remember that a Stripe customer is this player, and which Stripe user a renewal belongs to. Service role only.
-CREATE OR REPLACE FUNCTION pro_link_customer(p_customer text, p_user uuid) RETURNS void
-LANGUAGE sql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-  INSERT INTO pro_stripe_customers (customer_id, user_id) VALUES (p_customer, p_user) ON CONFLICT (customer_id) DO NOTHING;
-$$;
-CREATE OR REPLACE FUNCTION pro_customer_user(p_customer text) RETURNS uuid
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-  SELECT user_id FROM pro_stripe_customers WHERE customer_id = p_customer;
-$$;
-CREATE OR REPLACE FUNCTION pro_user_customer(p_user uuid) RETURNS text
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-  SELECT customer_id FROM pro_stripe_customers WHERE user_id = p_user ORDER BY created_at DESC LIMIT 1;
-$$;
-
--- True the first time an event id is seen, false for a repeat (Stripe sends some events more than once). Service role only.
-CREATE OR REPLACE FUNCTION pro_event_once(p_event text, p_kind text) RETURNS boolean
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-BEGIN
-  INSERT INTO pro_stripe_events (event_id, kind) VALUES (p_event, p_kind);
-  RETURN true;
-EXCEPTION WHEN unique_violation THEN
-  RETURN false;
-END $$;
-
-REVOKE ALL ON FUNCTION pro_grant_until(uuid, timestamptz, text, text, boolean) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_grant_library(uuid, text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_revoke_library(uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_link_customer(text, uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_customer_user(text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_user_customer(uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_event_once(text, text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION get_my_pro() FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_grant(uuid, integer, text, text, boolean) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_revoke(uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_revoke_plan(uuid, text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_sync_entitlement(uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_set_billing_cancelled(uuid, boolean) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_grant_item(uuid, text, text, text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_revoke_item(uuid, text, text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_has_item(uuid, text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_forget_user(uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION redeem_pro_code(text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION get_my_pro() TO authenticated;
-REVOKE ALL ON FUNCTION start_my_trial() FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION start_my_trial() TO authenticated;
-GRANT EXECUTE ON FUNCTION redeem_pro_code(text) TO authenticated;
-
--- Make a code (owner only: run it in the Supabase SQL editor). It returns the code to hand to one person:
---   SELECT pro_make_code(p_days => 90, p_note => 'reviewer: Jane at Example');
--- Each code works once, for one account with a login, then it is spent. Give p_max_uses > 1 only for a deliberate group
--- code (a class), and p_expires_days to make it lapse. Pass p_code to choose the words yourself.
-CREATE OR REPLACE FUNCTION pro_make_code(p_days integer, p_note text DEFAULT NULL, p_max_uses integer DEFAULT 1, p_expires_days integer DEFAULT NULL, p_code text DEFAULT NULL) RETURNS text
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = language_dash, pg_temp AS $$
-DECLARE c text; h text;
-BEGIN
-  IF p_code IS NOT NULL THEN
-    c := upper(trim(p_code));
-  ELSE
-    h := upper(md5(random()::text || clock_timestamp()::text || txid_current()::text));
-    c := 'DX-' || substr(h, 1, 4) || '-' || substr(h, 5, 4) || '-' || substr(h, 9, 4);
-  END IF;
-  INSERT INTO pro_codes (code, days, max_uses, expires_at, note)
-  VALUES (c, p_days, coalesce(p_max_uses, 1), CASE WHEN p_expires_days IS NULL THEN NULL ELSE now() + make_interval(days => p_expires_days) END, p_note);
-  RETURN c;
-END $$;
-
--- Owner views: who has Pro, and how codes are doing
-CREATE OR REPLACE VIEW pro_v_active AS
-SELECT plan, source, trial, count(*) AS users, min(until) AS first_ends, max(until) AS last_ends
-FROM pro_entitlements WHERE until > now() GROUP BY 1, 2, 3 ORDER BY users DESC;
-
-CREATE OR REPLACE VIEW pro_v_codes AS
-SELECT code, days, max_uses, used, expires_at, note, created_at FROM pro_codes ORDER BY created_at DESC;
-
--- who used which code, and when
-CREATE OR REPLACE VIEW pro_v_redemptions AS
-SELECT r.code, c.note, c.days, r.user_id, r.redeemed_at FROM pro_redemptions r JOIN pro_codes c USING (code) ORDER BY r.redeemed_at DESC;
-
--- which premium items sell, and whether any were bought twice
-CREATE OR REPLACE VIEW pro_v_items AS
-SELECT item_id, source, count(*) AS owners, min(created_at) AS first_sold, max(created_at) AS last_sold
-FROM pro_items GROUP BY 1, 2 ORDER BY owners DESC;
-
--- phone-store purchases checked with Google Play / the App Store
-CREATE OR REPLACE VIEW pro_v_store AS
-SELECT platform, product_id, count(*) AS purchases, count(*) FILTER (WHERE revoked) AS refunded, max(verified_at) AS last_checked
-FROM pro_store_purchases GROUP BY 1, 2 ORDER BY purchases DESC;
-
--- webhook events handled in the last week (a quiet list on a day with sales means the webhook is not arriving)
-CREATE OR REPLACE VIEW pro_v_recent_events AS
-SELECT kind, count(*) AS handled, max(handled_at) AS last_seen
-FROM pro_stripe_events WHERE handled_at > now() - interval '7 days' GROUP BY 1 ORDER BY last_seen DESC;
-
-REVOKE ALL ON pro_v_active, pro_v_codes, pro_v_redemptions, pro_v_items, pro_v_store, pro_v_recent_events FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION pro_make_code(integer, text, integer, integer, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION referral_credited_push() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION notify_deck_challenge(uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION notify_deck_challenge(uuid, text) TO authenticated;
 
 -- ===================================================================================================================
 -- from database/analytics.sql
@@ -4209,7 +4433,7 @@ BEGIN
 END $$;
 
 -- ===================================================================================================================
--- MEMBER GATE (generated: 37 tables). A RESTRICTIVE policy is ANDed with every other policy, so a signed-in
+-- MEMBER GATE (generated: 39 tables). A RESTRICTIVE policy is ANDed with every other policy, so a signed-in
 -- non-member sees and writes nothing, whatever the template's own policies say. service_role and the table owner bypass RLS.
 -- ===================================================================================================================
 
@@ -4324,9 +4548,15 @@ CREATE POLICY ld_member_gate ON language_dash.apple_tokens AS RESTRICTIVE FOR AL
 DROP POLICY IF EXISTS ld_member_gate ON language_dash.pro_store_purchases;
 CREATE POLICY ld_member_gate ON language_dash.pro_store_purchases AS RESTRICTIVE FOR ALL TO authenticated
   USING ((SELECT language_dash.is_member())) WITH CHECK ((SELECT language_dash.is_member()));
+DROP POLICY IF EXISTS ld_member_gate ON language_dash.referral_codes;
+CREATE POLICY ld_member_gate ON language_dash.referral_codes AS RESTRICTIVE FOR ALL TO authenticated
+  USING ((SELECT language_dash.is_member())) WITH CHECK ((SELECT language_dash.is_member()));
+DROP POLICY IF EXISTS ld_member_gate ON language_dash.referrals;
+CREATE POLICY ld_member_gate ON language_dash.referrals AS RESTRICTIVE FOR ALL TO authenticated
+  USING ((SELECT language_dash.is_member())) WITH CHECK ((SELECT language_dash.is_member()));
 
 -- ===================================================================================================================
--- MEMBER DATA WIPE (generated from the table classification: 36 tables, children before parents)
+-- MEMBER DATA WIPE (generated from the table classification: 38 tables, children before parents)
 -- ===================================================================================================================
 
 -- Removes every Language Dash row that belongs to p_user, then the membership. NEVER touches auth.users (the shared sign-in).
@@ -4395,6 +4625,10 @@ BEGIN
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('ranked_matches', n);
   DELETE FROM language_dash.ranked_queue WHERE user_id = p_user;
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('ranked_queue', n);
+  DELETE FROM language_dash.referral_codes WHERE user_id = p_user;
+  GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('referral_codes', n);
+  DELETE FROM language_dash.referrals WHERE referred_user_id = p_user OR referrer_user_id = p_user;
+  GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('referrals', n);
   UPDATE language_dash.schools SET created_by = NULL WHERE created_by = p_user;
   GET DIAGNOSTICS n = ROW_COUNT; counts := counts || jsonb_build_object('schools.created_by', n);
   DELETE FROM language_dash.scores WHERE user_id = p_user;
@@ -4450,7 +4684,9 @@ GRANT EXECUTE ON FUNCTION language_dash.delete_my_ld_data() TO authenticated;
 -- else is open. Adding a function the app should call means adding its name to the list below (and to that test).
 -- ================================================================
 
--- Anything created from now on starts closed.
+-- Anything created from now on starts closed. (The Pro layer lives in the language_dash schema — pro.sql — so both
+-- schemas are locked down here; the loops below cover each of them.)
+ALTER DEFAULT PRIVILEGES IN SCHEMA language_dash REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
 ALTER DEFAULT PRIVILEGES IN SCHEMA language_dash REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
 
 DO $lock$
@@ -4459,11 +4695,11 @@ DECLARE
   fn text;
   -- the functions the signed-in app calls (and the helpers its row-security rules use)
   signed_in text[] := ARRAY[
-    'cancel_group_request', 'can_see_activity', 'can_see_post', 'cohort_create', 'cohort_join', 'cohort_kick', 'cohort_leave',
+    'cancel_group_request', 'can_see_activity', 'can_see_post', 'claim_referral', 'cohort_create', 'cohort_join', 'cohort_kick', 'cohort_leave',
     'cohort_search', 'cohort_set_role', 'cohort_war_standings', 'create_group', 'delete_my_ld_data', 'is_member', 'join_language_dash', 'my_membership', 'discover_groups',
     'find_buddies', 'force_save', 'get_feed', 'get_my_pro', 'get_shared_deck', 'give_kudos', 'group_goal_status',
     'group_leaderboard', 'group_requests', 'has_block_between', 'is_group_member', 'join_group', 'join_public_group',
-    'leave_group', 'my_buddy_listing', 'my_cohort', 'my_groups', 'my_recent_kudos', 'publish_deck', 'push_save',
+    'leave_group', 'my_buddy_listing', 'my_cohort', 'my_groups', 'my_recent_kudos', 'my_referral', 'notify_deck_challenge', 'publish_deck', 'push_save',
     'ranked_cancel', 'ranked_find_match', 'ranked_my_stats', 'ranked_poll_match', 'ranked_report', 'ranked_settle_stale',
     'ranked_top', 'redeem_pro_code', 'remove_buddy_listing', 'remove_kudos', 'report_content', 'report_diagnostic',
     'report_study', 'resolve_group_request', 'restore_backup_save', 'school_standings', 'season_standing',
@@ -4475,7 +4711,7 @@ DECLARE
 BEGIN
   FOR r IN SELECT p.oid::regprocedure AS sig, p.proname AS name
            FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-           WHERE n.nspname = 'language_dash' AND p.prokind IN ('f', 'p') LOOP
+           WHERE (n.nspname = 'language_dash' OR n.nspname = 'language_dash') AND p.prokind IN ('f', 'p') LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', r.sig);
     IF r.name = ANY (signed_in) THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', r.sig);
@@ -4495,7 +4731,7 @@ DECLARE
 BEGIN
   FOR r IN SELECT c.oid::regclass AS rel, c.relname AS name
            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-           WHERE n.nspname = 'language_dash' AND c.relkind IN ('r', 'v', 'm', 'p') LOOP
+           WHERE (n.nspname = 'language_dash' OR n.nspname = 'language_dash') AND c.relkind IN ('r', 'v', 'm', 'p') LOOP
     EXECUTE format('REVOKE ALL ON %s FROM PUBLIC, anon, authenticated', r.rel);
   END LOOP;
 END

@@ -12,6 +12,7 @@ import { tipJarReady } from './tipjar.js';
 import { openTipJar } from './tipui.js';
 import { track as trackEvent } from './analytics/index.js';
 import { renderAnalyticsSettings } from './analyticsui.js';
+import { renderNotificationSettings } from './pushshareui.js';
 import { storyFor } from './stories.js';
 import { setText, createElement, clearElement } from './dom.js';
 import { storage } from './storage.js';
@@ -327,6 +328,8 @@ export var settingsMethods = {
     if (current.id === 'study') {
       // Anki import container (mount point for the importer)
       content.appendChild(createElement('div', { attributes: { id: 'ankiImportContainer' } }));
+      // Push and share: the two opt in notification categories and the referral credit inbox
+      renderNotificationSettings(content, function (m) { self._showToast(m); });
     }
 
     if (current.id === 'rules') {

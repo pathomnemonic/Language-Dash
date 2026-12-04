@@ -29,6 +29,12 @@ beforeAll(async () => {
     CREATE ROLE authenticated NOLOGIN; CREATE ROLE anon NOLOGIN;
     GRANT USAGE ON SCHEMA public, auth TO authenticated, anon;
     GRANT EXECUTE ON FUNCTION auth.uid(), auth.jwt() TO authenticated, anon;
+    -- pro.sql creates everything in the language_dash schema (qualified names, language_dash function pins):
+    -- the schema must exist first, roles need USAGE on it (as in the live PostgREST exposure), and unqualified
+    -- test queries below resolve there before public.
+    CREATE SCHEMA language_dash;
+    GRANT USAGE ON SCHEMA language_dash TO authenticated, anon;
+    SET search_path = language_dash, public;
   `);
   for (let i = 0; i < 2; i++) await db.exec(readFileSync('database/pro.sql', 'utf8')); // safe to run twice
 }, 60000);

@@ -24,6 +24,8 @@ import { getIap } from './iap.js';
 import { storage } from './storage.js';
 import { isNative, getNativePlatform } from './native.js';
 import { track } from './analytics/index.js';
+import { firstTouch } from './analytics/attribution.js';
+import { syncReferral } from './referral.js';
 import { PREMIUM_ITEMS, itemProductId, premiumCents, formatUsd } from '../supabase/functions/_shared/premium.js';
 
 var CACHE_KEY = 'ld_pro';
@@ -272,7 +274,12 @@ export function refreshPro(deps) {
   var lb = deps.lb;
   if (lb && lb.isAuthenticated && lb.isAuthenticated() && lb.getMyPro) {
     // (a phone-store purchase is first checked with the store and attached to the account, so what the server says below includes it)
-    jobs.push((iapVerifyEnabled() ? iap.start().catch(function () { return false; }).then(function () { return verifyStorePurchases(lb, iap, { now: now }); }).catch(function () { return 0; }) : Promise.resolve(0)).then(function () { return lb.getMyPro(); }).then(function (r) {
+    // (referrals first: learn my code, so share links can carry it, and claim the friend whose link brought this
+    // install here, so the month that grants is already in the server answer below)
+    var referralSync = lb._rpc && hasAccount(lb)
+      ? syncReferral(lbRpc(lb), firstTouch(store()), store(), lb.getUserId ? lb.getUserId() : '').catch(function () { return null; })
+      : Promise.resolve(null);
+    jobs.push(referralSync.then(function () { return iapVerifyEnabled() ? iap.start().catch(function () { return false; }).then(function () { return verifyStorePurchases(lb, iap, { now: now }); }).catch(function () { return 0; }) : Promise.resolve(0); }).then(function () { return lb.getMyPro(); }).then(function (r) {
       // every account (not a guest) gets one free 7-day trial: start it the first time we see it is unused
       if (r && !r.active && r.trial_available && lb.startProTrial && proLive()) {
         return lb.startProTrial().then(function (t) {
@@ -510,6 +517,11 @@ export function restorePro(deps) {
   return iap.restore().then(function (res) {
     return refreshPro(Object.assign({}, deps, { iap: iap })).then(function (st) { return { ok: res.ok, active: st.active, error: res.error }; });
   });
+}
+
+/** The rpc(name, args) shape referral.js expects, from the leaderboard service. */
+function lbRpc(lb) {
+  return function (name, args) { return lb._rpc(name, args || {}); };
 }
 
 /** Redeem a promo / seat code on the server (needs an account). */

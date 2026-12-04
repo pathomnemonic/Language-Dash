@@ -5,7 +5,7 @@
 // away, so a function meant only for the payment server (like the one that grants Pro) was callable by any player.
 // The other database tests miss this because a plain Postgres has no such default. This one adds it back.
 //
-// Run order (as in database/README / docs): schema, policies, cohorts, discovery, pro, analytics, analytics_views, lockdown.
+// Run order (as in database/README / docs): schema, policies, cohorts, discovery, pro, referral, pushshare, analytics, analytics_views, lockdown.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
-const ORDER = ['schema', 'policies', 'cohorts', 'discovery', 'pro', 'analytics', 'analytics_views'];
+const ORDER = ['schema', 'policies', 'cohorts', 'discovery', 'pro', 'referral', 'pushshare', 'analytics', 'analytics_views'];
 
 async function supabaseLikeDb() {
   const db = new PGlite();
@@ -24,32 +24,47 @@ async function supabaseLikeDb() {
     CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT jsonb_build_object('is_anonymous', coalesce(nullif(current_setting('app.anon', true), ''), 'false')::boolean) $$;
     CREATE ROLE authenticated NOLOGIN; CREATE ROLE anon NOLOGIN; CREATE ROLE service_role NOLOGIN;
     CREATE PUBLICATION supabase_realtime;
-    GRANT USAGE ON SCHEMA public, auth TO anon, authenticated, service_role;
+    -- pro.sql creates everything in the language_dash schema (qualified names, language_dash function pins):
+    -- the schema must exist first, and roles need USAGE on it (as in the live PostgREST exposure).
+    CREATE SCHEMA language_dash;
+    GRANT USAGE ON SCHEMA public, auth, language_dash TO anon, authenticated, service_role;
     GRANT EXECUTE ON FUNCTION auth.uid(), auth.jwt() TO anon, authenticated, service_role;
     -- what a Supabase project does to everything its SQL editor creates
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA language_dash GRANT ALL ON TABLES TO anon, authenticated, service_role;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA language_dash GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA language_dash GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+    -- unqualified test queries below resolve the app's public objects first, then the Pro layer in language_dash
+    SET search_path = public, language_dash;
     INSERT INTO auth.users VALUES ('${A}', 'a@example.com'), ('${B}', 'b@example.com');
   `);
   return db;
 }
 
 async function load(db, files) {
-  for (const f of files) await db.exec(readFileSync('database/' + f + '.sql', 'utf8'));
+  for (const f of files) {
+    // referral.sql names its objects unqualified but pins its functions to language_dash (its tables and the
+    // pro_forget_user it replaces live there, with the Pro layer): load it with that schema first in the path,
+    // then put public back first for every other file and for the test queries.
+    if (f === 'referral') await db.exec(`SET search_path = language_dash, public;`);
+    await db.exec(readFileSync('database/' + f + '.sql', 'utf8'));
+    if (f === 'referral') await db.exec(`SET search_path = public, language_dash;`);
+  }
 }
 
 const callable = async (db, role) => (await db.query(`
   SELECT DISTINCT p.proname AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-  WHERE n.nspname = 'public' AND p.prokind = 'f' AND has_function_privilege('${role}', p.oid, 'EXECUTE') ORDER BY 1`)).rows.map((r) => r.name);
+  WHERE n.nspname IN ('public', 'language_dash') AND p.prokind = 'f' AND has_function_privilege('${role}', p.oid, 'EXECUTE') ORDER BY 1`)).rows.map((r) => r.name);
 
 // Everything the app is allowed to call. A new function is NOT on this list until someone decides it should be.
 const SIGNED_IN = [
-  'cancel_group_request', 'can_see_activity', 'can_see_post', 'cohort_create', 'cohort_join', 'cohort_kick', 'cohort_leave',
+  'cancel_group_request', 'can_see_activity', 'can_see_post', 'claim_referral', 'cohort_create', 'cohort_join', 'cohort_kick', 'cohort_leave',
   'cohort_search', 'cohort_set_role', 'cohort_war_standings', 'create_group', 'delete_my_account', 'discover_groups',
   'find_buddies', 'force_save', 'get_feed', 'get_my_pro', 'get_shared_deck', 'give_kudos', 'group_goal_status',
   'group_leaderboard', 'group_requests', 'has_block_between', 'is_group_member', 'join_group', 'join_public_group',
-  'leave_group', 'my_buddy_listing', 'my_cohort', 'my_groups', 'my_recent_kudos', 'publish_deck', 'push_save',
+  'leave_group', 'my_buddy_listing', 'my_cohort', 'my_groups', 'my_recent_kudos', 'my_referral', 'notify_deck_challenge', 'publish_deck', 'push_save',
   'ranked_cancel', 'ranked_find_match', 'ranked_my_stats', 'ranked_poll_match', 'ranked_report', 'ranked_settle_stale',
   'ranked_top', 'redeem_pro_code', 'remove_buddy_listing', 'remove_kudos', 'report_content', 'report_diagnostic',
   'report_study', 'resolve_group_request', 'restore_backup_save', 'school_standings', 'season_standing',
@@ -95,14 +110,14 @@ describe('with the database files run in order, then lockdown.sql', () => {
       SELECT c.relname,
         has_table_privilege('anon', c.oid, 'INSERT') OR has_table_privilege('anon', c.oid, 'UPDATE') OR has_table_privilege('anon', c.oid, 'DELETE') AS anon_writes,
         has_table_privilege('authenticated', c.oid, 'TRUNCATE') OR has_table_privilege('authenticated', c.oid, 'TRIGGER') OR has_table_privilege('authenticated', c.oid, 'REFERENCES') AS user_ddl
-      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'm', 'p')`)).rows;
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('public', 'language_dash') AND c.relkind IN ('r', 'v', 'm', 'p')`)).rows;
     expect(rows.filter((r) => r.anon_writes).map((r) => r.relname)).toEqual([]);
     expect(rows.filter((r) => r.user_ddl).map((r) => r.relname)).toEqual([]);
   });
 
   it('puts row security on every table', async () => {
     const rows = (await db.query(`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT c.relrowsecurity`)).rows;
+      WHERE n.nspname IN ('public', 'language_dash') AND c.relkind = 'r' AND NOT c.relrowsecurity`)).rows;
     expect(rows.map((r) => r.relname)).toEqual([]);
   });
 
@@ -264,7 +279,7 @@ describe('database/audit.sql, the check the owner runs on the live project', () 
     const db = await supabaseLikeDb();
     await load(db, ORDER.concat(['lockdown']));
     const rows = (await db.query(`SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-      WHERE n.nspname = 'public' AND p.prosecdef AND NOT coalesce(p.proconfig::text ILIKE '%search_path=%', false)`)).rows;
+      WHERE n.nspname IN ('public', 'language_dash') AND p.prosecdef AND NOT coalesce(p.proconfig::text ILIKE '%search_path=%', false)`)).rows;
     expect(rows).toEqual([]);
   }, 120000);
 });

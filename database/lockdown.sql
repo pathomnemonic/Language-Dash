@@ -11,8 +11,10 @@
 -- else is open. Adding a function the app should call means adding its name to the list below (and to that test).
 -- ================================================================
 
--- Anything created from now on starts closed.
+-- Anything created from now on starts closed. (The Pro layer lives in the language_dash schema — pro.sql — so both
+-- schemas are locked down here; the loops below cover each of them.)
 ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA language_dash REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
 
 DO $lock$
 DECLARE
@@ -20,11 +22,11 @@ DECLARE
   fn text;
   -- the functions the signed-in app calls (and the helpers its row-security rules use)
   signed_in text[] := ARRAY[
-    'cancel_group_request', 'can_see_activity', 'can_see_post', 'cohort_create', 'cohort_join', 'cohort_kick', 'cohort_leave',
+    'cancel_group_request', 'can_see_activity', 'can_see_post', 'claim_referral', 'cohort_create', 'cohort_join', 'cohort_kick', 'cohort_leave',
     'cohort_search', 'cohort_set_role', 'cohort_war_standings', 'create_group', 'delete_my_account', 'discover_groups',
     'find_buddies', 'force_save', 'get_feed', 'get_my_pro', 'get_shared_deck', 'give_kudos', 'group_goal_status',
     'group_leaderboard', 'group_requests', 'has_block_between', 'is_group_member', 'join_group', 'join_public_group',
-    'leave_group', 'my_buddy_listing', 'my_cohort', 'my_groups', 'my_recent_kudos', 'publish_deck', 'push_save',
+    'leave_group', 'my_buddy_listing', 'my_cohort', 'my_groups', 'my_recent_kudos', 'my_referral', 'notify_deck_challenge', 'publish_deck', 'push_save',
     'ranked_cancel', 'ranked_find_match', 'ranked_my_stats', 'ranked_poll_match', 'ranked_report', 'ranked_settle_stale',
     'ranked_top', 'redeem_pro_code', 'remove_buddy_listing', 'remove_kudos', 'report_content', 'report_diagnostic',
     'report_study', 'resolve_group_request', 'restore_backup_save', 'school_standings', 'season_standing',
@@ -36,7 +38,7 @@ DECLARE
 BEGIN
   FOR r IN SELECT p.oid::regprocedure AS sig, p.proname AS name
            FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-           WHERE n.nspname = 'public' AND p.prokind IN ('f', 'p') LOOP
+           WHERE (n.nspname = 'public' OR n.nspname = 'language_dash') AND p.prokind IN ('f', 'p') LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', r.sig);
     IF r.name = ANY (signed_in) THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', r.sig);
@@ -56,7 +58,7 @@ DECLARE
 BEGIN
   FOR r IN SELECT c.oid::regclass AS rel, c.relname AS name
            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-           WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'm', 'p') LOOP
+           WHERE (n.nspname = 'public' OR n.nspname = 'language_dash') AND c.relkind IN ('r', 'v', 'm', 'p') LOOP
     EXECUTE format('REVOKE ALL ON %s FROM PUBLIC, anon, authenticated', r.rel);
   END LOOP;
 END
