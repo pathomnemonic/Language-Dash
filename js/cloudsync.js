@@ -12,7 +12,7 @@
  */
 import { track } from './analytics/index.js';
 
-var META_KEY = 'bd_cloud_meta';
+var META_KEY = 'ld_cloud_meta';
 var PUSH_DELAY_MS = 15000;
 
 /** Headline numbers used to compare two saves. */
