@@ -1,6 +1,6 @@
 # Units spec
 
-A **unit** is a fixed, named, ordered set of 20 concepts that already exist in `data/concepts.json`. It is content addressing only: it names concept ids. It adds no new words, no new translations, no new game mechanics and no new screens. Approved by Mathews; built Dec 2026.
+A **unit** is a fixed, named, ordered set of 20 concepts that already exist in `data/concepts.json`. It is content addressing only: it names concept ids. It adds no new words, no new translations, no new game mechanics and no new screens. Approved by the project owner; built Dec 2026.
 
 Files: this spec, `data/units.json` (the data), `tools/build-units.mjs` (generator and checker), `tests/unit/units.test.js`, and `tools/validate-deck.mjs --units` (deck check).
 
