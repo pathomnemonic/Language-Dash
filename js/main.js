@@ -2599,6 +2599,21 @@ function startCloudSync(lbService) {
       }
     });
     cloudSync.start();
+
+    // D2: wire pending-backlog counters into the existing storage hooks.
+    // storage.updateCardStat calls save(), which calls onChange, which CloudSync already
+    // listens to. We layer a second hook so the meta counters tick before the push fires.
+    var _origOnChange = storage.onChange;
+    storage.onChange = function () {
+      // The onChange set by CloudSync.start() is _origOnChange at this point — call it,
+      // but also let cloudSync know what kind of change happened. The specific notify
+      // calls (notifyReview / notifyQuest) are made from the dedicated hooks below.
+      if (typeof _origOnChange === 'function') { try { _origOnChange(); } catch (e) { /* */ } }
+    };
+    // Dedicated hooks called from game code:
+    window.__ldNotifyReview = function () { if (cloudSync) cloudSync.notifyReview(); };
+    window.__ldNotifyQuest = function () { if (cloudSync) cloudSync.notifyQuest(); };
+
     mountLeaderboard();
     lbService.onAuthEvent(function (event) {
       if (event === 'PASSWORD_RECOVERY') {

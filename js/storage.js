@@ -1325,6 +1325,10 @@ class Storage {
 
     stats[cardId] = s;
     this.save();
+    // D2: tick the pending-review counter for the sync indicator
+    if (typeof window !== 'undefined' && typeof window.__ldNotifyReview === 'function') {
+      try { window.__ldNotifyReview(); } catch (e) { /* never break a review */ }
+    }
   }
 
   /**
@@ -1648,6 +1652,11 @@ class Storage {
     this.data.progression.coins += reward;
     this.data.progression.totalCoinsEarned += reward;
     this.save();
+
+    // D2: tick the pending-quest counter for the sync indicator
+    if (typeof window !== 'undefined' && typeof window.__ldNotifyQuest === 'function') {
+      try { window.__ldNotifyQuest(); } catch (e) { /* never break quest claiming */ }
+    }
 
     return { success: true, alreadyClaimed: false, reward: reward, newCoinBalance: this.data.progression.coins, error: null };
   }

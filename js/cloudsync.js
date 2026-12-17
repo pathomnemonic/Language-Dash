@@ -9,11 +9,20 @@
  * A device remembers the timestamp of the cloud save it last synced. The
  * server refuses a write based on an older timestamp, so two devices can never
  * silently overwrite each other; the player is asked instead.
+ *
+ * Priority 3 additions (D1–D4):
+ *   D1: reconnect replay — an 'online' event (or native resume) triggers sync
+ *       immediately when the save is dirty or the last sync errored.
+ *   D2: pending backlog counters — pendingReviews / pendingQuests in ld_cloud_meta,
+ *       exposed through getStatus(), reset on successful push or pull.
+ *   D4: mergeCardStats — per-card merge used in the conflict path when safe.
  */
 import { track } from './analytics/index.js';
 
 var META_KEY = 'ld_cloud_meta';
 var PUSH_DELAY_MS = 15000;
+
+var hop = Object.prototype.hasOwnProperty;
 
 /** Headline numbers used to compare two saves. */
 export function summarize(data) {
@@ -76,6 +85,150 @@ export function decideSync(input) {
   return 'conflict';
 }
 
+// ==================== D4: per-card merge ====================
+
+/**
+ * Pick the richer of two card-stat records by lastReview, then lastSeen, then seen count.
+ * Returns 'a' or 'b'.
+ */
+function pickCard(a, b) {
+  var aLR = Number(a && a.lastReview) || 0;
+  var bLR = Number(b && b.lastReview) || 0;
+  if (aLR !== bLR) return aLR > bLR ? 'a' : 'b';
+  var aLS = Number(a && a.lastSeen) || 0;
+  var bLS = Number(b && b.lastSeen) || 0;
+  if (aLS !== bLS) return aLS > bLS ? 'a' : 'b';
+  var aSeen = Number(a && a.seen) || 0;
+  var bSeen = Number(b && b.seen) || 0;
+  return aSeen >= bSeen ? 'a' : 'b';
+}
+
+/** Numeric progress level of a quest record for comparison.
+ *  claimed (3) > completed (2) > in-progress with any count (1) > not started (0). */
+function questProgress(q) {
+  if (!q) return 0;
+  if (q.claimed) return 3;
+  if (q.completed) return 2;
+  if (Number(q.progress) > 0 || q.started) return 1;
+  return 0;
+}
+
+/**
+ * Merge two saves' cards.cardStats record by record and progression.questState date by date.
+ * Returns a deep copy of localData with merged card stats and quest state, or null if the
+ * merge would decrease any lifetime counter compared to either side.
+ *
+ * The automatic merge is ONLY attempted when both sides agree on every lifetime total
+ * (answered, coins, best). When totals differ the two saves diverged materially and the
+ * existing ask-the-player flow must run instead — returning null signals that.
+ *
+ * Pure and tested (D5).
+ *
+ * @param {object} localData  - full save data (local)
+ * @param {object} remoteData - full save data (remote/cloud)
+ * @returns {object|null} merged save data, or null when merging is unsafe or inapplicable
+ */
+export function mergeCardStats(localData, remoteData) {
+  // Gate: the merge fires only when lifetime totals match exactly.
+  // When they differ, the saves diverged materially and the player must choose.
+  var localSummary = summarize(localData);
+  var remoteSummary = summarize(remoteData);
+  if (localSummary.answered !== remoteSummary.answered ||
+      localSummary.coins !== remoteSummary.coins ||
+      localSummary.best !== remoteSummary.best) {
+    return null;
+  }
+
+  var merged = JSON.parse(JSON.stringify(localData));
+
+  // --- merge cards.cardStats ---
+  var localStats = (localData.cards && localData.cards.cardStats) || {};
+  var remoteStats = (remoteData.cards && remoteData.cards.cardStats) || {};
+  var mergedStats = {};
+
+  // All card IDs from both sides
+  var seen = {};
+  var id;
+  for (id in localStats) { if (hop.call(localStats, id)) seen[id] = true; }
+  for (id in remoteStats) { if (hop.call(remoteStats, id)) seen[id] = true; }
+
+  for (id in seen) {
+    if (!hop.call(seen, id)) continue;
+    var l = localStats[id];
+    var r = remoteStats[id];
+    if (!l) { mergedStats[id] = JSON.parse(JSON.stringify(r)); continue; }
+    if (!r) { mergedStats[id] = JSON.parse(JSON.stringify(l)); continue; }
+    var winner = pickCard(l, r) === 'a' ? l : r;
+    mergedStats[id] = JSON.parse(JSON.stringify(winner));
+  }
+
+  if (!merged.cards) merged.cards = {};
+  merged.cards.cardStats = mergedStats;
+
+  // --- merge progression.questState by date, keeping further progress ---
+  var localQS = (localData.progression && localData.progression.questState) || {};
+  var remoteQS = (remoteData.progression && remoteData.progression.questState) || {};
+  var mergedQS = JSON.parse(JSON.stringify(localQS));
+
+  for (var date in remoteQS) {
+    if (!hop.call(remoteQS, date)) continue;
+    if (!mergedQS[date]) {
+      mergedQS[date] = JSON.parse(JSON.stringify(remoteQS[date]));
+      continue;
+    }
+    // Per quest within a date: keep the further progress
+    var localDay = localQS[date] || {};
+    var remoteDay = remoteQS[date];
+    for (var qid in remoteDay) {
+      if (!hop.call(remoteDay, qid)) continue;
+      var lq = localDay[qid];
+      var rq = remoteDay[qid];
+      if (!lq) {
+        mergedQS[date][qid] = JSON.parse(JSON.stringify(rq));
+        continue;
+      }
+      var lProg = questProgress(lq);
+      var rProg = questProgress(rq);
+      if (rProg > lProg) {
+        mergedQS[date][qid] = JSON.parse(JSON.stringify(rq));
+      }
+    }
+  }
+
+  if (!merged.progression) merged.progression = {};
+  merged.progression.questState = mergedQS;
+
+  // Lifetime counters preserved (they already match by the gate above, but be safe)
+  var localP = localData.progression || {};
+  var remoteP = remoteData.progression || {};
+  merged.progression.totalEncounters = Math.max(
+    Number(localP.totalEncounters) || 0,
+    Number(remoteP.totalEncounters) || 0,
+    Number(merged.progression.totalEncounters) || 0
+  );
+  merged.progression.totalCoinsEarned = Math.max(
+    Number(localP.totalCoinsEarned) || 0,
+    Number(remoteP.totalCoinsEarned) || 0,
+    Number(merged.progression.totalCoinsEarned) || 0
+  );
+  merged.progression.bestScore = Math.max(
+    Number(localP.bestScore) || 0,
+    Number(remoteP.bestScore) || 0,
+    Number(merged.progression.bestScore) || 0
+  );
+
+  // Final safety check: the merged save must be at least as rich as BOTH sides
+  var ms = summarize(merged);
+  var ls = summarize(localData);
+  var rs = summarize(remoteData);
+  if (ms.answered < ls.answered || ms.answered < rs.answered) return null;
+  if (ms.coins < ls.coins || ms.coins < rs.coins) return null;
+
+  return merged;
+}
+
+// ==================== meta helpers ====================
+
 function readMeta() {
   try {
     var raw = JSON.parse(localStorage.getItem(META_KEY));
@@ -115,6 +268,7 @@ export class CloudSync {
     this._failures = 0;   // syncs that failed in a row
     this._warned = false; // has the player been told this session that progress is not reaching the account
     this._deckWarned = false; // has the player been told this session that their deck is too large to sync
+    this._stopConnection = null; // D1: cleanup for online/resume listeners
   }
 
   /** True when this player has a real (non-guest) account to sync to. */
@@ -148,7 +302,62 @@ export class CloudSync {
       if (event === 'SIGNED_IN' || event === 'USER_UPDATED') self.sync();
       if (event === 'SIGNED_OUT') { self.state = 'off'; }
     });
+
+    // D1: reconnect replay — sync immediately on 'online' when dirty or errored
+    this._bindReconnect();
+
     this.sync();
+  }
+
+  /** D1: listen for browser 'online' and native resume events. */
+  _bindReconnect() {
+    var self = this;
+    var win = typeof window !== 'undefined' ? window : null;
+    if (!win) return;
+
+    function onReconnect() {
+      if (self.dirty || self.state === 'error') {
+        self.sync();
+      }
+    }
+
+    win.addEventListener('online', onReconnect);
+
+    // Native (Capacitor): the app resumes to the foreground
+    if (typeof document !== 'undefined') {
+      document.addEventListener('resume', onReconnect);
+    }
+
+    this._stopConnection = function () {
+      win.removeEventListener('online', onReconnect);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('resume', onReconnect);
+      }
+    };
+  }
+
+  // D2: pending backlog counters
+
+  /** Call when a review (updateCardStat) has landed locally. */
+  notifyReview() {
+    var meta = readMeta() || {};
+    meta.pendingReviews = (Number(meta.pendingReviews) || 0) + 1;
+    writeMeta(meta);
+  }
+
+  /** Call when a quest completion has landed locally. */
+  notifyQuest() {
+    var meta = readMeta() || {};
+    meta.pendingQuests = (Number(meta.pendingQuests) || 0) + 1;
+    writeMeta(meta);
+  }
+
+  /** Reset pending counters after a successful push or pull. */
+  _resetPending() {
+    var meta = readMeta() || {};
+    meta.pendingReviews = 0;
+    meta.pendingQuests = 0;
+    writeMeta(meta);
   }
 
   _schedulePush() {
@@ -275,10 +484,11 @@ export class CloudSync {
         return self._run();
       }
       if (!res.success) { self.dirty = true; throw new Error(res.error || 'Save failed'); }
-      writeMeta({ userId: userId, remoteUpdatedAt: res.updatedAt });
+      writeMeta({ userId: userId, remoteUpdatedAt: res.updatedAt, pendingReviews: 0, pendingQuests: 0 });
       self.state = 'idle';
       self.error = '';
       self.lastSyncedAt = Date.now();
+      self._resetPending(); // D2
       return 'pushed';
     });
   }
@@ -293,11 +503,12 @@ export class CloudSync {
       this._applyingCards = true;
       try { this.deps.customCards.replaceAll(cards); } finally { this._applyingCards = false; }
     }
-    writeMeta({ userId: userId, remoteUpdatedAt: remote.updatedAt });
+    writeMeta({ userId: userId, remoteUpdatedAt: remote.updatedAt, pendingReviews: 0, pendingQuests: 0 });
     this.dirty = false;
     this.state = 'idle';
     this.error = '';
     this.lastSyncedAt = Date.now();
+    this._resetPending(); // D2
     this.deps.onPulled();
     return 'pulled';
   }
@@ -306,6 +517,36 @@ export class CloudSync {
     var self = this;
     var localSummary = summarize(this.deps.storage.data);
     var cloudSummary = summarize(remote.data);
+
+    // D4: attempt a per-card merge before asking the player.
+    // mergeCardStats returns null when lifetime totals differ, so the ask-the-player
+    // flow runs for any materially divergent saves (which is what the base tests pin).
+    var merged = mergeCardStats(this.deps.storage.data, remote.data);
+    if (merged) {
+      var ms = summarize(merged);
+      // Double-check: the merge must be at least as rich as both sides
+      if (ms.answered >= localSummary.answered && ms.answered >= cloudSummary.answered &&
+          ms.coins >= localSummary.coins && ms.coins >= cloudSummary.coins) {
+        // Apply the merged data locally, then push it
+        var mergeResult = this.deps.storage.applyRemoteData(merged);
+        if (mergeResult.ok) {
+          // Carry custom cards from the remote if present
+          if (Array.isArray(remote.data && remote.data.customCards) && this.deps.customCards) {
+            this._applyingCards = true;
+            try { this.deps.customCards.replaceAll(remote.data.customCards); } finally { this._applyingCards = false; }
+          }
+          this.dirty = true;
+          return this._push(remote, userId).then(function (result) {
+            if (result === 'pushed') {
+              self.deps.onPulled(); // the local data changed shape, so the app should refresh
+            }
+            return result;
+          });
+        }
+      }
+    }
+
+    // D4 merge was not safe or not applicable — fall back to asking the player
     return this.deps.askConflict(localSummary, cloudSummary).then(function (choice) {
       if (choice === 'cloud') return self._pull(remote, userId);
       if (choice === 'local') {
@@ -314,10 +555,11 @@ export class CloudSync {
         if (guard) { self.dirty = true; throw guard; }
         return self.deps.leaderboard.forceSave(snap.data, snap.runs).then(function (res) {
           if (!res.success) throw new Error(res.error || 'Save failed');
-          writeMeta({ userId: userId, remoteUpdatedAt: res.updatedAt });
+          writeMeta({ userId: userId, remoteUpdatedAt: res.updatedAt, pendingReviews: 0, pendingQuests: 0 });
           self.dirty = false;
           self.state = 'idle';
           self.lastSyncedAt = Date.now();
+          self._resetPending(); // D2
           return 'pushed';
         });
       }
@@ -337,8 +579,17 @@ export class CloudSync {
     });
   }
 
-  /** For the account screen. */
+  /** For the account screen and profile corner (D2, D3). */
   getStatus() {
-    return { enabled: this.enabled, state: this.state, lastSyncedAt: this.lastSyncedAt, error: this.error, dirty: this.dirty };
+    var meta = readMeta() || {};
+    return {
+      enabled: this.enabled,
+      state: this.state,
+      lastSyncedAt: this.lastSyncedAt,
+      error: this.error,
+      dirty: this.dirty,
+      pendingReviews: Number(meta.pendingReviews) || 0,
+      pendingQuests: Number(meta.pendingQuests) || 0
+    };
   }
 }
