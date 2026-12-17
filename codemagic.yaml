@@ -18,6 +18,8 @@ workflows:
         bundle_identifier: com.pathomnemonic.languagedash
       vars:
         VITE_BASE_PATH: /
+        VITE_SUPABASE_URL: https://replaqmcwynrxclunkck.supabase.co
+        VITE_SUPABASE_ANON_KEY: sb_publishable_3k9K-AWsR3mARofiKqx0Ig_4TwvvbU-
         # Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY as secure variables in Codemagic (same values as on GitHub)
         # Add VITE_SUPPORT_EMAIL (where feedback emails go if the in-app form cannot reach the server)
         # Optional: VITE_AUTH_PROVIDERS (default google,apple,azure), VITE_IAP_VERIFY=1 once the ld-iap-verify function is live (docs/PRO.md)
@@ -116,6 +118,8 @@ workflows:
         - app   # same secure variables as the iOS build
       vars:
         VITE_BASE_PATH: /
+        VITE_SUPABASE_URL: https://replaqmcwynrxclunkck.supabase.co
+        VITE_SUPABASE_ANON_KEY: sb_publishable_3k9K-AWsR3mARofiKqx0Ig_4TwvvbU-
     scripts:
       - name: Build the web game
         script: |
