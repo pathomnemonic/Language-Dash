@@ -13,26 +13,48 @@ import { CARD_BY_ID } from './cardhub.js';
 import { getLanguage } from './lang/languages.js';
 import { getPairOrDefault, getShowRoman } from './lang/pair.js';
 
+/** True when the viewport is wide enough for the two-pane tablet layout. Guarded for test environments without matchMedia. */
+function _isFcWideLayout() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 600px)').matches;
+}
+
 export var studyMethods = {
 
   renderFlashcardScreen() {
     var container = document.getElementById('flashcardContent');
     if (!container) return;
     clearElement(container);
-    var self = this;
     var fm = this.flashcardMode;
 
     if (this._hf && (this._hf.active || this._hf.finished)) {
+      // Hands-free: no two-pane, remove the class if present
+      container.classList.remove('fc-two-pane');
       this._renderHandsFree(container);
       return;
     }
 
+    var wide = _isFcWideLayout();
+
+    // When in the picker and wide, show two-pane: picker on left, card area on right
     if (!this._flashcardActive()) {
-      this._renderStudyPicker(container);
+      if (wide) {
+        container.classList.add('fc-two-pane');
+        var leftPane = createElement('div', { className: 'fc-left-pane' });
+        var rightPane = createElement('div', { className: 'fc-right-pane' });
+        this._renderStudyPicker(leftPane);
+        rightPane.appendChild(this._flashcardText('div', 'Choose what to study, then start a session.', 'font-size:13px;color:var(--ink-soft);padding:20px 0;text-align:center'));
+        container.appendChild(leftPane);
+        container.appendChild(rightPane);
+      } else {
+        container.classList.remove('fc-two-pane');
+        this._renderStudyPicker(container);
+      }
       return;
     }
 
     if (fm.isComplete()) {
+      // Summary: single column, no two-pane needed
+      container.classList.remove('fc-two-pane');
       if (fm.state !== 'completed') {
         var done = fm.complete();
         if (done.success) this._persistFlashcardSummary(done.summary);
@@ -41,6 +63,27 @@ export var studyMethods = {
       return;
     }
 
+    // Active session with a card showing
+    if (wide) {
+      container.classList.add('fc-two-pane');
+      var leftPane2 = createElement('div', { className: 'fc-left-pane' });
+      var rightPane2 = createElement('div', { className: 'fc-right-pane' });
+      // Left pane: the picker (so user can see what they chose)
+      this._renderStudyPicker(leftPane2);
+      // Right pane: the card
+      this._renderFlashcardCard(rightPane2);
+      container.appendChild(leftPane2);
+      container.appendChild(rightPane2);
+    } else {
+      container.classList.remove('fc-two-pane');
+      this._renderFlashcardCard(container);
+    }
+  },
+
+  /** Render the active flashcard (progress, card, buttons) into the given container. */
+  _renderFlashcardCard(container) {
+    var self = this;
+    var fm = this.flashcardMode;
     var progress = fm.getProgress();
     var card = fm.getCurrentCard();
 

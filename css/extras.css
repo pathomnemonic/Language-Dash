@@ -206,6 +206,140 @@ body.dyslexia #reviewFullList, body.dyslexia #quickReviewOverlay, body.dyslexia 
   .locker-tabs { grid-template-columns: repeat(2, 1fr); }
 }
 
+/* ---------- tablets: 600px breakpoint (Priority 4) ---------- */
+@media (min-width: 600px) {
+  /* D1: first width step — between phone (480px) and the existing 768px step */
+  .screen-scroll { max-width: 560px; }
+
+  /* D4: Quests gets a comfortable centered width instead of staying at 480px */
+  #screenQuests .screen-scroll { max-width: 700px; }
+
+  /* D2: Phrasebook two-pane layout */
+  #screenCardBrowser .screen-scroll {
+    max-width: 960px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: flex-start;
+  }
+  #screenCardBrowser .screen-scroll > h2,
+  #screenCardBrowser .screen-scroll > .muted {
+    flex-basis: 100%;
+    flex-shrink: 0;
+  }
+  #screenCardBrowser .cb-left-pane {
+    flex: 1 1 45%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 200px);
+  }
+  #screenCardBrowser .cb-left-pane .card-browser-list {
+    max-height: none;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  #screenCardBrowser .cb-detail-pane {
+    flex: 1 1 45%;
+    min-width: 0;
+    position: sticky;
+    top: 0;
+    max-height: calc(100vh - 200px);
+    overflow-y: auto;
+    padding: 16px;
+    background: var(--card);
+    border: var(--bw) solid var(--line);
+    border-radius: var(--radius-md);
+    box-shadow: var(--hard-sm);
+  }
+
+  /* D3: Flashcards two-pane layout — applied to #flashcardContent, the actual parent of the panes */
+  #screenFlashcard #flashcardContent.fc-two-pane {
+    max-width: 960px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: flex-start;
+  }
+  #screenFlashcard #flashcardContent.fc-two-pane > h2 {
+    flex-basis: 100%;
+    flex-shrink: 0;
+  }
+  #screenFlashcard .fc-left-pane {
+    flex: 1 1 40%;
+    min-width: 0;
+    max-height: calc(100vh - 200px);
+    overflow-y: auto;
+  }
+  #screenFlashcard .fc-right-pane {
+    flex: 1 1 55%;
+    min-width: 0;
+    max-height: calc(100vh - 200px);
+    overflow-y: auto;
+    padding: 16px;
+    background: var(--card);
+    border: var(--bw) solid var(--line);
+    border-radius: var(--radius-md);
+    box-shadow: var(--hard-sm);
+  }
+}
+
+/* ---------- Phrasebook detail pane: hidden below 600px ---------- */
+#screenCardBrowser .cb-detail-pane {
+  display: none;
+}
+@media (min-width: 600px) {
+  #screenCardBrowser .cb-detail-pane {
+    display: block;
+  }
+}
+
+/* ---------- Phrasebook selected row ---------- */
+.card-browser-item.cb-selected {
+  outline: 3px solid var(--green);
+  outline-offset: -3px;
+  background: var(--paper-deep);
+}
+
+/* ---------- Detail pane inner styles ---------- */
+.cb-detail-buzzwords {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 900;
+  color: var(--ink);
+  line-height: 1.25;
+  margin-bottom: 10px;
+}
+.cb-detail-answer {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 900;
+  color: var(--green-deep);
+  margin: 10px 0 8px;
+}
+.cb-detail-subject {
+  margin: 8px 0;
+}
+.cb-detail-stats {
+  font-size: 12px;
+  color: var(--ink-soft);
+  margin: 8px 0;
+}
+.cb-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.cb-detail-empty {
+  color: var(--ink-soft);
+  font-size: 13px;
+  padding: 20px 0;
+  text-align: center;
+}
+
 /* ---------- big screens: wider menus ---------- */
 @media (min-width: 768px) {
   .screen-scroll { max-width: 640px; }

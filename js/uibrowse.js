@@ -16,7 +16,15 @@ import { debounce } from './uihelpers.js';
 import { getLanguage } from './lang/languages.js';
 import { getPairOrDefault, getShowRoman } from './lang/pair.js';
 
+/** True when the viewport is wide enough for the two-pane tablet layout. Guarded for test environments without matchMedia. */
+function _isWideLayout() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 600px)').matches;
+}
+
 export var browseMethods = {
+
+  /** The currently selected card id in the Phrasebook (tablet detail pane). */
+  _cbSelectedId: null,
 
   renderCardBrowser() {
     var container = document.getElementById('cardBrowserContent');
@@ -58,6 +66,7 @@ export var browseMethods = {
       subjectSelect.addEventListener('change', function () {
         self.cardBrowserSubject = subjectSelect.value;
         self.cardBrowserPage = 0;
+        self._cbSelectedId = null;
         self._renderCardBrowserResults();
       });
       filterRow.appendChild(subjectSelect);
@@ -75,6 +84,7 @@ export var browseMethods = {
       statusSelect.addEventListener('change', function () {
         self.cardBrowserFilter = statusSelect.value;
         self.cardBrowserPage = 0;
+        self._cbSelectedId = null;
         self._renderCardBrowserResults();
       });
       filterRow.appendChild(statusSelect);
@@ -118,6 +128,15 @@ export var browseMethods = {
       filtered = filtered.filter(function (c) { return disabledCards.indexOf(c.id) >= 0; });
     }
 
+    // Auto-select: if nothing is selected or the selection is not in the filtered list, select the first word
+    var wide = _isWideLayout();
+    if (wide) {
+      var filteredIds = filtered.map(function (c) { return c.id; });
+      if (!self._cbSelectedId || filteredIds.indexOf(self._cbSelectedId) < 0) {
+        self._cbSelectedId = filtered.length > 0 ? filtered[0].id : null;
+      }
+    }
+
     // Pagination
     var pageSize = this.cardBrowserPageSize;
     var totalPages = Math.ceil(filtered.length / pageSize);
@@ -142,7 +161,17 @@ export var browseMethods = {
       var accuracy = stat.seen > 0 ? Math.round(stat.correct / stat.seen * 100) : -1;
 
       var item = createElement('div', {
-        className: 'card-browser-item' + (isDisabled ? ' disabled-card' : '') + (stat.wrong > 2 ? ' missed-card' : '')
+        className: 'card-browser-item' + (isDisabled ? ' disabled-card' : '') + (stat.wrong > 2 ? ' missed-card' : '') + (wide && self._cbSelectedId === c.id ? ' cb-selected' : '')
+      });
+
+      // Make the whole row clickable for selection on wide layout
+      item.addEventListener('click', function () {
+        if (!_isWideLayout()) return;
+        self._cbSelectedId = c.id;
+        // Update selection highlight
+        list.querySelectorAll('.card-browser-item').forEach(function (el) { el.classList.remove('cb-selected'); });
+        item.classList.add('cb-selected');
+        self._renderCbDetailPane();
       });
 
       // Hint word (safe)
@@ -226,6 +255,106 @@ export var browseMethods = {
 
       resultsContainer.appendChild(pagRow);
     }
+
+    // Update the detail pane on wide layout
+    if (wide) {
+      this._renderCbDetailPane();
+    }
+  },
+
+  /** Render the detail pane for the currently selected word (tablet layout only). */
+  _renderCbDetailPane() {
+    var pane = document.getElementById('cbDetailPane');
+    if (!pane) return;
+    clearElement(pane);
+
+    var self = this;
+    if (!this._cbSelectedId) {
+      pane.appendChild(createElement('div', { className: 'cb-detail-empty', text: 'Select a word to see its details.' }));
+      return;
+    }
+
+    // Find the card
+    var allCards = CARDS.concat(customCards.getAll());
+    var card = null;
+    for (var i = 0; i < allCards.length; i++) {
+      if (allCards[i].id === this._cbSelectedId) { card = allCards[i]; break; }
+    }
+    if (!card) {
+      pane.appendChild(createElement('div', { className: 'cb-detail-empty', text: 'Word not found.' }));
+      return;
+    }
+
+    var disabledCards = storage.get('disabledCards') || [];
+    var isDisabled = disabledCards.indexOf(card.id) >= 0;
+    var stat = storage.getCardStat(card.id);
+    var accuracy = stat.seen > 0 ? Math.round(stat.correct / stat.seen * 100) : -1;
+
+    // Buzzwords
+    var bwEl = createElement('div', { className: 'cb-detail-buzzwords' });
+    setText(bwEl, card.bw.join(' • '));
+    pane.appendChild(bwEl);
+
+    // Answer with romanization
+    var ansEl = createElement('div', { className: 'cb-detail-answer' });
+    setText(ansEl, card.ans + (card.ansRoman && getShowRoman() ? ' (' + card.ansRoman + ')' : ''));
+    var tl = getLanguage(getPairOrDefault().target);
+    if (tl) { ansEl.setAttribute('lang', tl.code); ansEl.setAttribute('dir', tl.rtl ? 'rtl' : 'ltr'); }
+    pane.appendChild(ansEl);
+
+    // Subject
+    var subjEl = createElement('div', { className: 'cb-detail-subject' });
+    var subjTag = createElement('span', { className: 'tag tag-subject' });
+    setText(subjTag, card.subj);
+    subjEl.appendChild(subjTag);
+    pane.appendChild(subjEl);
+
+    // Per-word stats
+    var statsEl = createElement('div', { className: 'cb-detail-stats' });
+    if (accuracy >= 0) {
+      setText(statsEl, 'Accuracy: ' + accuracy + '% — Seen: ' + stat.seen + ' — Correct: ' + stat.correct + ' — Wrong: ' + stat.wrong);
+    } else {
+      setText(statsEl, 'Not seen yet');
+    }
+    pane.appendChild(statsEl);
+
+    // Teaching point if available
+    if (card.tp) {
+      var tpEl = createElement('p');
+      setText(tpEl, card.tp);
+      tpEl.style.cssText = 'font-size:12.5px;color:var(--ink);line-height:1.6;margin:8px 0;padding:10px;background:var(--paper-deep);border:2px dashed var(--ink-faint);border-radius:var(--radius-sm);border-left:6px solid var(--teal)';
+      pane.appendChild(tpEl);
+    }
+
+    // Actions: toggle and flag (same as the row, wired to the same storage calls)
+    var actions = createElement('div', { className: 'cb-detail-actions' });
+
+    var toggleBtn = createElement('div', {
+      className: 'card-browser-toggle' + (isDisabled ? '' : ' enabled'),
+      text: isDisabled ? '🚫 Disabled' : '✅ Enabled'
+    });
+    toggleBtn.style.cursor = 'pointer';
+    toggleBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (storage.isCardDisabled) {
+        storage.toggleCardDisabled(card.id);
+      } else {
+        var disabled = storage.get('disabledCards') || [];
+        var idx = disabled.indexOf(card.id);
+        if (idx >= 0) disabled.splice(idx, 1);
+        else disabled.push(card.id);
+        storage.set('disabledCards', disabled);
+      }
+      // Re-render results to update the row, and re-render the detail pane
+      self._renderCardBrowserResults();
+    });
+    actions.appendChild(toggleBtn);
+
+    var flagBtn = createElement('button', { className: 'cb-flag', text: '🚩', attributes: { type: 'button', 'aria-label': 'Report a problem with this word', title: 'Report a problem with this word' } });
+    flagBtn.addEventListener('click', function (e) { e.stopPropagation(); openCardReport(card, function (m) { self._showToast(m); }); });
+    actions.appendChild(flagBtn);
+
+    pane.appendChild(actions);
   },
 
   renderCustomCardList() {
