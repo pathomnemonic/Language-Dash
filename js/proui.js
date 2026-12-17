@@ -13,7 +13,9 @@ import { shareLink } from './analytics/index.js';
 import { shareText } from './platform.js';
 import { appPublicUrl } from './publicurl.js';
 import { fetchMyReferral, claimReferral } from './referral.js';
-import { noteReferralCredits } from './pushshare.js';
+import { noteReferralCredits, referralShareUrl } from './pushshare.js';
+import { copyText } from './platform.js';
+import { incrementReferralShareCount, getReferralShareCount } from './pushshare.js';
 import { getIap } from './iap.js';
 import { proLive, isPro, checkGate, proStatus, proPlans, buyPlan, restorePro, redeemCode, refreshPro, proWebUrl, webCheckoutEnabled, webPlans, webBuy, webManage, hasAccount, canCancel, cancelSubscription, trialAvailable, subscriptionState, proGiftState, PRO_FEATURES, libraryUnlocked } from './pro.js';
 import { libraryCounts } from './cardhub.js';
@@ -356,7 +358,9 @@ export function renderRedeemRow(container) {
   setText(codeEl, '…');
   var shareBtn = createElement('button', { className: 'btn btn-outline btn-sm', text: 'Share', attributes: { type: 'button', id: 'referralShareBtn' } });
   shareBtn.disabled = true;
-  refLine.appendChild(codeEl); refLine.appendChild(shareBtn);
+  var copyBtn = createElement('button', { className: 'btn btn-outline btn-sm', text: 'Copy link', attributes: { type: 'button', id: 'referralCopyBtn' } });
+  copyBtn.disabled = true;
+  refLine.appendChild(codeEl); refLine.appendChild(shareBtn); refLine.appendChild(copyBtn);
   refBox.appendChild(refLine);
   var joinedEl = createElement('div', { className: 'setting-sublabel', attributes: { role: 'status' } });
   refBox.appendChild(joinedEl);
@@ -387,23 +391,50 @@ export function renderRedeemRow(container) {
   refBox.appendChild(claimRow); refBox.appendChild(refMsg);
   body.appendChild(refBox);
 
+  function safeLocalStorage() {
+    try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch (e) { return null; }
+  }
+
+  function updateStatusLine(r) {
+    var joined = Number(r.joined || 0);
+    var months = Number(r.earned_days || 0) / 30;
+    var shared = getReferralShareCount(safeLocalStorage());
+    var parts = [
+      shared + (shared === 1 ? ' invite shared from this device' : ' invites shared from this device'),
+      joined + (joined === 1 ? ' friend joined' : ' friends joined'),
+      months + (months === 1 ? ' month' : ' months') + ' of Pro earned'
+    ];
+    setText(joinedEl, parts.join(' · ') + '.');
+  }
+
   function loadReferral() {
     if (!_lb || !_lb._rpc) { refBox.style.display = 'none'; return; }
     fetchMyReferral(function (name, args) { return _lb._rpc(name, args); }).then(function (r) {
       if (!r || !r.ok) { refBox.style.display = 'none'; return; }
       setText(codeEl, r.code);
       shareBtn.disabled = false;
+      copyBtn.disabled = false;
+      var refUrl = referralShareUrl(appPublicUrl(), r.code);
       shareBtn.onclick = function () {
         track('paywall_action', { action: 'referral_share', trigger: 'settings' });
+        incrementReferralShareCount(safeLocalStorage());
         shareText({ title: 'Language Dash', text: 'Come and play Language Dash with me! Join through my link and we both get a month of Pro free.', url: shareLink(appPublicUrl(), 'app'), kind: 'app', surface: 'settings' });
+        updateStatusLine(r);
+      };
+      copyBtn.onclick = function () {
+        track('paywall_action', { action: 'referral_copy', trigger: 'settings' });
+        incrementReferralShareCount(safeLocalStorage());
+        copyText(refUrl).then(function (ok) {
+          if (ok) setText(refMsg, 'Link copied!');
+          else setText(refMsg, 'Could not copy the link.');
+          setTimeout(function () { setText(refMsg, ''); }, 2000);
+        });
+        updateStatusLine(r);
       };
       var joined = Number(r.joined || 0);
       // The in app inbox for referral credits: every new join lands there, push or no push.
-      try { noteReferralCredits(typeof localStorage !== 'undefined' ? localStorage : null, joined); } catch (e) { /* storage blocked */ }
-      var months = Number(r.earned_days || 0) / 30;
-      setText(joinedEl, joined
-        ? joined + (joined === 1 ? ' friend has' : ' friends have') + ' joined through your link · ' + months + (months === 1 ? ' month' : ' months') + ' of Pro earned.'
-        : 'No friends have joined through your link yet.');
+      try { noteReferralCredits(safeLocalStorage(), joined); } catch (e) { /* storage blocked */ }
+      updateStatusLine(r);
     });
   }
   loadReferral();

@@ -287,6 +287,29 @@ export function noteReferralCredits(store, joined, now) {
   return added;
 }
 
+// Shared invites counter (D5): how many times Share or Copy link was used in the referral box on this device.
+// Local only, never presented as friends who opened or installed: just invites sent from here.
+
+var SHARED_COUNT_KEY = 'ld_referral_shared_count';
+
+/** How many invites have been shared from the referral box on this device. */
+export function getReferralShareCount(store) {
+  if (!store) return 0;
+  try {
+    var raw = store.getItem(SHARED_COUNT_KEY);
+    return raw ? Math.max(0, Math.floor(Number(raw) || 0)) : 0;
+  } catch (e) { return 0; }
+}
+
+/** Record one more invite shared from the referral box. Returns the new count, or the unchanged count when the write failed. */
+export function incrementReferralShareCount(store) {
+  if (!store) return 0;
+  var before = getReferralShareCount(store);
+  var next = before + 1;
+  try { store.setItem(SHARED_COUNT_KEY, String(next)); } catch (e) { return before; }
+  return next;
+}
+
 // ---------------------------------------------------------------------------
 // Phrase cards: one word, shared as text or as a card image (js/phrasecard.js)
 // ---------------------------------------------------------------------------

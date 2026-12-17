@@ -2520,16 +2520,41 @@ var profileCorner = null;
  */
 var pendingDeepLink = null;
 
-/** An email link (confirm address, reset password) reopened the app: finish signing in. */
+/** An email link (confirm address, reset password) reopened the app: finish signing in.
+ *  An https referral link records the ?r= code as a touch so claimFromFirstTouch picks it up at the next Pro sync.
+ *  Auth links keep priority: only non-auth https links are checked for a referral parameter. */
 function handleDeepLink(url) {
   if (!leaderboardModule) { pendingDeepLink = url; return; }
   leaderboardModule.leaderboard.handleAuthLink(url).then(function (res) {
     if (res.success) {
       ui._showToast(res.type === 'recovery' ? 'Choose a new password.' : res.type === 'signup' || res.type === 'email_change' ? 'Email confirmed. You are signed in.' : 'You are signed in.');
       import('@capacitor/browser').then(function (m) { return m.Browser.close(); }).catch(function () { /* the sign-in page may already be closed */ });
+    } else {
+      // Not an auth link: check for a referral parameter on an https deep link
+      _captureDeepLinkReferral(url);
+      if (res.error && res.error !== 'Not an account link') ui._showToast(res.error);
     }
-    else if (res.error && res.error !== 'Not an account link') ui._showToast(res.error);
   });
+}
+
+/** Record a referral touch from an https deep link so the existing claimFromFirstTouch path claims it at the next Pro sync. */
+function _captureDeepLinkReferral(url) {
+  if (typeof url !== 'string' || url.indexOf('https://') !== 0) return;
+  try {
+    var qIdx = url.indexOf('?');
+    if (qIdx < 0) return;
+    var search = url.slice(qIdx);
+    var path = '';
+    try { path = url.replace(/^https?:\/\/[^/]*/, '').split('?')[0].split('#')[0]; } catch (e) { path = ''; }
+    import('./analytics/attribution.js').then(function (attr) {
+      var touch = attr.parseTouch(search, '', { path: path, platform: '' });
+      if (!touch.share_ref) return;
+      var store;
+      try { store = typeof localStorage !== 'undefined' ? localStorage : null; } catch (e) { store = null; }
+      if (!store) return;
+      attr.recordTouch(store, touch, Date.now());
+    }).catch(function () { /* attribution is best effort */ });
+  } catch (e) { /* never break deep link handling */ }
 }
 
 /** Android back button: close things in order, and only leave the app from the home screen. */
