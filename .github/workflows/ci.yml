@@ -138,6 +138,9 @@ jobs:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || vars.VITE_SUPABASE_ANON_KEY }}
 
+      - name: Store gate (verify the dist contains every store-promised feature)
+        run: node tools/store-gate.mjs dist
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:

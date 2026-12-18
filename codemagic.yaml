@@ -98,6 +98,9 @@ workflows:
       - name: Build the signed app
         script: |
           xcode-project build-ipa --project "ios/App/App.xcodeproj" --scheme "App"
+      - name: Store gate (verify the IPA contains every store-promised feature)
+        script: |
+          node tools/store-gate.mjs build/ios/ipa/*.ipa
     artifacts:
       - build/ios/ipa/*.ipa
     publishing:
@@ -139,5 +142,8 @@ workflows:
       - name: Sign the bundle
         script: |
           jarsigner -keystore "$CM_KEYSTORE_PATH" -storepass "$CM_KEYSTORE_PASSWORD" -keypass "$CM_KEY_PASSWORD" android/app/build/outputs/bundle/release/app-release.aab "$CM_KEY_ALIAS"
+      - name: Store gate (verify the AAB contains every store-promised feature)
+        script: |
+          node tools/store-gate.mjs android/app/build/outputs/bundle/release/app-release.aab
     artifacts:
       - android/app/build/outputs/bundle/release/*.aab
