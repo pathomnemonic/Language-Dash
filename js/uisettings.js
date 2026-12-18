@@ -38,6 +38,9 @@ import { copyText, saveFile } from './platform.js';
 import { canRate, rateTheApp, openStorePage } from './review.js';
 import { buildFeedbackForm } from './feedback.js';
 import { KEY_ACTIONS, getKeyBindings, setKey, clearKey, resetKeyBindings, keyLabel, isDefaultBindings } from './keybindings.js';
+import { euConfig } from './remoteconfig.js';
+import { deviceLocaleTag } from './euconfig.js';
+import { TRADER_DISCLOSURE_HEADING, TRADER_DISCLOSURE_LINES, traderDisclosureVisible } from './trader.js';
 
 /** Can this device buzz? (Phones in the app, and browsers that offer vibration; not iPhones in Safari or most computers.) */
 export function canVibrate() {
@@ -523,6 +526,20 @@ export var settingsMethods = {
       });
       aboutRow.appendChild(aboutLinks);
       content.appendChild(aboutRow);
+
+      // ---- DSA trader disclosure (dormant unless remote flag is on AND device locale is EU) ----
+      if (traderDisclosureVisible(euConfig(), deviceLocaleTag())) {
+        var traderRow = createElement('div', { className: 'setting-row' });
+        var traderLabel = createElement('div');
+        traderLabel.style.flex = '1';
+        traderLabel.appendChild(createElement('div', { className: 'setting-label-text', text: '\uD83C\uDFDB ' + TRADER_DISCLOSURE_HEADING }));
+        TRADER_DISCLOSURE_LINES.forEach(function (line) {
+          traderLabel.appendChild(createElement('div', { className: 'setting-sublabel', text: line }));
+        });
+        traderRow.appendChild(traderLabel);
+        content.appendChild(traderRow);
+      }
+
       var disclaimer = createElement('div', {
         className: 'setting-sublabel',
         text: 'Language Dash is a practice game, not a language course or a fluency test. Word lists and translations may contain mistakes; check anything important with a teacher or a good dictionary.'

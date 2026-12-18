@@ -10,15 +10,20 @@
  *
  * Names: hazards (map hazards), monster (the exam monster), powerups, mapChanges (the runner stays on one map),
  *        rush (the dash), onlineFeatures (friends, feed, Versus and cloud save are hidden and left alone).
+ *
+ * The eu section is the DSA trader disclosure switch: off unless the remote file turns it on,
+ * read by Settings only, dormant until the owner decides otherwise.
  */
 
 import { sanitizeExperiments } from './analytics/experiments.js';
 import { sanitizeProConfig, defaultProConfig } from './proconfig.js';
+import { sanitizeEuConfig, defaultEuConfig } from './euconfig.js';
 
 export var KILLABLE = ['hazards', 'monster', 'powerups', 'mapChanges', 'rush', 'onlineFeatures'];
 var CACHE_KEY = 'ld_remote_config';
 var _killed = [];
 var _pro = defaultProConfig();
+var _eu = defaultEuConfig();
 var _analytics = { enabled: true, sample: 1, killed: [], rates: {}, flushMs: 15000, experiments: {} };
 
 /**
@@ -49,10 +54,14 @@ export function proConfig() { return _pro; }
 export function setProConfigForTest(raw) { _pro = sanitizeProConfig(raw); }
 export function setAnalyticsConfigForTest(raw) { _analytics = sanitizeAnalyticsConfig(raw); }
 
+/** The EU DSA trader disclosure switches (off unless the file turns it on; see euconfig.js). */
+export function euConfig() { return _eu; }
+export function setEuConfigForTest(raw) { _eu = sanitizeEuConfig(raw); }
+
 /** Only known names survive; anything else in the file is ignored. */
 export function sanitizeConfig(raw) {
   var list = raw && typeof raw === 'object' && Array.isArray(raw.killed) ? raw.killed : [];
-  return { killed: KILLABLE.filter(function (n) { return list.indexOf(n) >= 0; }), analytics: sanitizeAnalyticsConfig(raw && raw.analytics), pro: sanitizeProConfig(raw && raw.pro) };
+  return { killed: KILLABLE.filter(function (n) { return list.indexOf(n) >= 0; }), analytics: sanitizeAnalyticsConfig(raw && raw.analytics), pro: sanitizeProConfig(raw && raw.pro), eu: sanitizeEuConfig(raw && raw.eu) };
 }
 
 export function isKilled(name) { return _killed.indexOf(name) >= 0; }
@@ -74,7 +83,7 @@ export function applyKillSwitch(rules, allPowerups) {
 }
 
 function readCache(store) {
-  try { return sanitizeConfig(JSON.parse(store.getItem(CACHE_KEY))); } catch (e) { return { killed: [], analytics: sanitizeAnalyticsConfig(null), pro: defaultProConfig() }; }
+  try { return sanitizeConfig(JSON.parse(store.getItem(CACHE_KEY))); } catch (e) { return { killed: [], analytics: sanitizeAnalyticsConfig(null), pro: defaultProConfig(), eu: defaultEuConfig() }; }
 }
 
 /**
@@ -90,6 +99,7 @@ export function loadRemoteConfig(deps) {
   _killed = cached.killed;
   _analytics = cached.analytics;
   _pro = cached.pro;
+  _eu = cached.eu;
   if (!fetchFn) return Promise.resolve(_killed);
   var env = (typeof import.meta !== 'undefined' && import.meta.env) || {};
   var url = deps.url || env.VITE_REMOTE_CONFIG_URL || 'remote-config.json';
@@ -103,6 +113,7 @@ export function loadRemoteConfig(deps) {
       _killed = cfg.killed;
       _analytics = cfg.analytics;
       _pro = cfg.pro;
+      _eu = cfg.eu;
       try { store.setItem(CACHE_KEY, JSON.stringify(cfg)); } catch (e) { /* storage full: this session still has it */ }
     }
     return _killed;
