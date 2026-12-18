@@ -17,6 +17,18 @@ import {
 import { masteryForPair, pairsWithProgress } from './lang/mastery.js';
 import { getShowRoman } from './lang/pair.js';
 
+/** The registered seed handler, called with an array of card ids. */
+var _placementSeedHandler = null;
+
+/**
+ * Register a handler that seeds FSRS card stats for placement test answers.
+ * The handler receives an array of card ids (the ones answered correctly).
+ * @param {function(string[]): void} fn
+ */
+export function setPlacementSeedHandler(fn) {
+  _placementSeedHandler = typeof fn === 'function' ? fn : null;
+}
+
 function deckSize() {
   var m = 0;
   for (var i = 0; i < CARDS.length; i++) if (CARDS[i].rank > m) m = CARDS[i].rank;
@@ -141,6 +153,17 @@ export function runPlacementTest(opts) {
     card.appendChild(createElement('p', { className: 'lang-sub', text: 'You seem comfortable up to about the ' + est + ' most common words. Runs will start around there and widen as you master more.' }));
     var ok = createElement('button', { className: 'btn btn-primary btn-block', text: 'Start here', attributes: { type: 'button', id: 'levelStartHere' } });
     ok.addEventListener('click', function () {
+      // Seed FSRS stats for correctly answered placement questions
+      if (_placementSeedHandler) {
+        var results = test.results();
+        var correctIds = [];
+        for (var i = 0; i < results.length; i++) {
+          if (results[i].right) correctIds.push(results[i].id);
+        }
+        if (correctIds.length > 0) {
+          _placementSeedHandler(correctIds);
+        }
+      }
       setLevel(pair, { level: band.id, frontier: Math.max(80, est), source: 'test' });
       ov.close();
       if (opts.onDone) opts.onDone();

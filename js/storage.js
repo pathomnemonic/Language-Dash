@@ -105,6 +105,7 @@ var DEFAULTS = {
     targetRetention: 0.9,      // how likely you want to be to remember a card when it comes back (FSRS)
     examDate: '',              // YYYY-MM-DD of the player's exam, for the study plan
     examName: '',
+    learnerGoal: '',           // the player's reason for learning: 'travel', 'school', 'fun', or '' when not asked yet or skipped
     shareRuns: 'friends',      // who sees the player's runs in the feed: 'friends' or 'private'
     sendDiagnostics: false,    // opt-in anonymous crash and slow-frame reports
     firstWeekOff: false,       // the player hid the first-week checklist
@@ -1329,6 +1330,29 @@ class Storage {
     if (typeof window !== 'undefined' && typeof window.__ldNotifyReview === 'function') {
       try { window.__ldNotifyReview(); } catch (e) { /* never break a review */ }
     }
+  }
+
+  /**
+   * Seed cards the placement test proved the player knows. For each id, if the card has no stat
+   * yet (no entry or seen is 0), call updateCardStat(cardId, true) once; otherwise leave it alone.
+   * Returns the number of cards seeded.
+   * @param {string[]} cardIds
+   * @returns {number}
+   */
+  seedKnownCards(cardIds) {
+    if (!this.data) this.load();
+    if (!Array.isArray(cardIds)) return 0;
+    var seeded = 0;
+    for (var i = 0; i < cardIds.length; i++) {
+      var id = cardIds[i];
+      if (!id) continue;
+      var stats = this.data.cards.cardStats;
+      var existing = stats[id];
+      if (existing && existing.seen > 0) continue;
+      this.updateCardStat(id, true);
+      seeded++;
+    }
+    return seeded;
   }
 
   /**

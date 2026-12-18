@@ -100,13 +100,17 @@ export function createPretest(cards, rng) {
     answer: function (choice) {
       if (!current) return;
       var right = choice === current.correctIndex;
-      asked.push({ rank: current.card.rank, right: right });
+      asked.push({ id: current.card.id, rank: current.card.rank, right: right });
       rank = right ? Math.min(maxRank, Math.round(rank * 1.5)) : Math.max(20, Math.round(rank / 1.6));
       current = null;
       return right;
     },
     done: function () { return asked.length >= PRETEST_LENGTH || !usable.length; },
     progress: function () { return { asked: asked.length, total: PRETEST_LENGTH }; },
+    /** A copy of every question asked so far: {id, rank, right} per question. */
+    results: function () {
+      return asked.map(function (a) { return { id: a.id, rank: a.rank, right: a.right }; });
+    },
     /** The estimated rank the player is comfortable up to (never below 40). */
     estimate: function () {
       var recent = asked.slice(-8);
