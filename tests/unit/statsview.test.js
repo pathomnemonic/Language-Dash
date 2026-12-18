@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { renderPerformance } from '../../js/statsview.js';
+import { renderPerformance, cardMasteryDistribution, liveCards } from '../../js/statsview.js';
 import { storage } from '../../js/storage.js';
 import { CARDS } from '../../js/cardhub.js';
 
@@ -167,5 +167,164 @@ describe('plan buttons and imported flashcards', () => {
     c.querySelector('#perf-subjects').dispatchEvent(new Event('toggle'));
     expect(c.querySelector('#perf-subjects').textContent).not.toMatch(/100%/);
     expect(c.querySelector('#perf-subjects').textContent).toMatch(/accuracy after 10/);
+  });
+});
+
+// ===== Priority 5 appended tests (D5) =====
+
+describe('Stats screen: headline figures and mastery distribution (Priority 5)', () => {
+  beforeEach(() => { localStorage.clear(); storage.data = null; storage.load(); });
+
+  // D5 (a): with a seeded save whose study streak is 5 and best is 9, the Stats screen
+  // shows both the current streak 5 and the longest streak 9.
+  it('shows current streak and longest streak on the summary strip', () => {
+    const todayKey = storage.getTodayKey();
+    storage.data.progression.studyStreak = 5;
+    storage.data.progression.lastStudyDate = todayKey;
+    storage.data.progression.bestStudyStreak = 9;
+    storage.data.progression.streakShields = 0;
+
+    const c = mount();
+    const strip = c.querySelector('.perf-summary-strip');
+    expect(strip).not.toBeNull();
+
+    const figs = [...strip.querySelectorAll('.perf-summary-fig')];
+    const figTexts = figs.map((f) => ({
+      value: f.querySelector('.perf-summary-fig-value').textContent,
+      label: f.querySelector('.perf-summary-fig-label').textContent
+    }));
+
+    const current = figTexts.find((f) => f.label === 'Current streak');
+    expect(current).toBeTruthy();
+    expect(current.value).toBe('5');
+
+    const longest = figTexts.find((f) => f.label === 'Longest streak');
+    expect(longest).toBeTruthy();
+    expect(longest.value).toBe('9');
+  });
+
+  // D5 (b): with seeded dailyCounts, the today and this-week figures equal getStudiedToday()
+  // and getWeeklyCards() for the same save, and the all-time figure is the answers count.
+  it('shows today, this week and all-time figures matching the storage getters', () => {
+    // Seed dailyCounts for today and a few days this week
+    const todayKey = storage.getTodayKey();
+    storage.data.history.dailyCounts[todayKey] = 12;
+
+    // Seed a couple more days in the current week (Mon-Sun)
+    const now = new Date();
+    const dayOfWeek = now.getDay(); // 0=Sun
+    const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    for (let d = 0; d < 3; d++) {
+      const date = new Date(now.getTime() + (mondayOffset + d) * DAY);
+      const key = date.toISOString().slice(0, 10);
+      if (key !== todayKey) {
+        storage.data.history.dailyCounts[key] = 8;
+      }
+    }
+
+    storage.data.progression.totalEncounters = 543;
+
+    const expectedToday = storage.getStudiedToday();
+    const expectedWeek = storage.getWeeklyCards();
+    const expectedAllTime = storage.get('totalEncounters');
+
+    const c = mount();
+    const strip = c.querySelector('.perf-summary-strip');
+    const figs = [...strip.querySelectorAll('.perf-summary-fig')];
+    const figTexts = figs.map((f) => ({
+      value: f.querySelector('.perf-summary-fig-value').textContent,
+      label: f.querySelector('.perf-summary-fig-label').textContent
+    }));
+
+    const todayFig = figTexts.find((f) => f.label === 'Today');
+    expect(todayFig).toBeTruthy();
+    expect(todayFig.value).toBe(String(expectedToday));
+
+    const weekFig = figTexts.find((f) => f.label === 'This week');
+    expect(weekFig).toBeTruthy();
+    expect(weekFig.value).toBe(String(expectedWeek));
+
+    const allTimeFig = figTexts.find((f) => f.label === 'All time');
+    expect(allTimeFig).toBeTruthy();
+    expect(allTimeFig.value).toBe(expectedAllTime.toLocaleString('en-US'));
+  });
+
+  // D5 (c): the mastery distribution counts sum to the live card total and a card with no
+  // history counts as New.
+  it('mastery distribution sums to the live card total; unseen cards count as New', () => {
+    // Give some cards stats at different levels
+    const now = Date.now();
+    // Card 0: Mastered (50+ answers, 85%+)
+    storage.data.cards.cardStats[CARDS[0].id] = { seen: 60, correct: 55, wrong: 5, lastSeen: now, stability: 30, difficulty: 3, lastReview: now, due: now + 30 * DAY };
+    // Card 1: Solid (25+ answers, 70%+)
+    storage.data.cards.cardStats[CARDS[1].id] = { seen: 30, correct: 25, wrong: 5, lastSeen: now, stability: 10, difficulty: 5, lastReview: now, due: now + 10 * DAY };
+    // Card 2: Learning (10+ answers, below thresholds for Solid)
+    storage.data.cards.cardStats[CARDS[2].id] = { seen: 15, correct: 8, wrong: 7, lastSeen: now, stability: 3, difficulty: 7, lastReview: now, due: now + 2 * DAY };
+    // Card 3: New (fewer than 10 answers)
+    storage.data.cards.cardStats[CARDS[3].id] = { seen: 3, correct: 2, wrong: 1, lastSeen: now, stability: 1, difficulty: 5, lastReview: now, due: now + DAY };
+    // All other cards have no cardStats entry — they should count as New
+
+    const c = mount();
+
+    // Read from the rendered mastery chips
+    const strip = c.querySelector('.perf-summary-strip');
+    const chips = [...strip.querySelectorAll('.perf-mastery-chip')];
+    expect(chips).toHaveLength(4);
+
+    // Parse the counts out of the chip text (format: "icon count Level")
+    const counts = {};
+    chips.forEach((chip) => {
+      const text = chip.textContent.trim();
+      // e.g. "🌱 1234 New" — split on spaces, the number is at index 1, level at index 2+
+      const parts = text.split(/\s+/);
+      const num = parseInt(parts[1], 10);
+      const level = parts.slice(2).join(' ');
+      counts[level] = num;
+    });
+
+    // The sum must equal the total live cards
+    const totalLive = liveCards().length;
+    const sum = (counts['New'] || 0) + (counts['Learning'] || 0) + (counts['Solid'] || 0) + (counts['Mastered'] || 0);
+    expect(sum).toBe(totalLive);
+
+    // The helper agrees
+    const dist = cardMasteryDistribution(liveCards());
+    expect(dist.New + dist.Learning + dist.Solid + dist.Mastered).toBe(totalLive);
+
+    // Cards with no history count as New: at least (totalLive - 4) of them must be New
+    expect(dist.New).toBeGreaterThanOrEqual(totalLive - 4);
+    expect(dist.Mastered).toBeGreaterThanOrEqual(1);
+    expect(dist.Solid).toBeGreaterThanOrEqual(1);
+    expect(dist.Learning).toBeGreaterThanOrEqual(1);
+  });
+
+  // D5 (d): a lapsed streak (last study date beyond shield cover) shows current streak 0 on the
+  // Stats screen while the longest streak still shows.
+  it('a lapsed streak shows current 0 and longest streak still shows', () => {
+    // Last study date was 5 days ago, no shields — streak has fully lapsed
+    const now = new Date();
+    const fiveDaysAgo = new Date(now.getTime() - 5 * DAY);
+    const lapsedKey = fiveDaysAgo.toISOString().slice(0, 10);
+
+    storage.data.progression.studyStreak = 12;
+    storage.data.progression.lastStudyDate = lapsedKey;
+    storage.data.progression.bestStudyStreak = 15;
+    storage.data.progression.streakShields = 0;
+
+    const c = mount();
+    const strip = c.querySelector('.perf-summary-strip');
+    const figs = [...strip.querySelectorAll('.perf-summary-fig')];
+    const figTexts = figs.map((f) => ({
+      value: f.querySelector('.perf-summary-fig-value').textContent,
+      label: f.querySelector('.perf-summary-fig-label').textContent
+    }));
+
+    const current = figTexts.find((f) => f.label === 'Current streak');
+    expect(current).toBeTruthy();
+    expect(current.value).toBe('0');
+
+    const longest = figTexts.find((f) => f.label === 'Longest streak');
+    expect(longest).toBeTruthy();
+    expect(longest.value).toBe('15');
   });
 });

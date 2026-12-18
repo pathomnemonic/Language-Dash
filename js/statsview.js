@@ -7,6 +7,7 @@
  *
  *   Today card      goal progress, streak, and the next practice step (more steps fold under "More ways")
  *   Three tiles     due now, accuracy, days to your goal date (each opens its section)
+ *   Summary strip   current streak, longest streak, today / this week / all-time words, mastery distribution
  *   Sections        Reviews coming up, Topics (level and accuracy), Trickiest words, Lifetime, Plan settings
  */
 
@@ -101,6 +102,30 @@ function tile(icon, value, label, onTap, accent) {
 export function liveCards() {
   var disabled = storage.get('disabledCards') || [];
   return CARDS.concat(customCards.getAll()).filter(function (c) { return disabled.indexOf(c.id) < 0; });
+}
+
+/**
+ * Classify every card in the given list into one of the repo's four mastery levels
+ * (New, Learning, Solid, Mastered) using readiness.js masteryLevel applied to that
+ * card's own cardStats correct and wrong counts. A card with no cardStats entry counts
+ * as New.
+ *
+ * FSRS stores no per-card state field in this repo. This distribution is derived from
+ * the stored per-card answer counts using the repo's existing level rule (masteryLevel
+ * in readiness.js). These are NOT Anki's New / Learning / Review / Relearning states.
+ *
+ * @param {Array} cards the live card set
+ * @returns {{New: number, Learning: number, Solid: number, Mastered: number}}
+ */
+export function cardMasteryDistribution(cards) {
+  var tally = { New: 0, Learning: 0, Solid: 0, Mastered: 0 };
+  var stats = storage.get('cardStats') || {};
+  for (var i = 0; i < cards.length; i++) {
+    var s = stats[cards[i].id];
+    var lv = s && s.seen ? masteryLevel(s.correct || 0, s.wrong || 0) : 'New';
+    tally[lv]++;
+  }
+  return tally;
 }
 
 /** The words each plan step is about (for the runner; flashcards pick their own). */
@@ -235,6 +260,47 @@ export function renderPerformance(container, ui) {
   var examLocked = !checkGate('analytics_detail').allowed; // (the goal date and its countdown are part of Pro)
   tiles.appendChild(tile(examLocked ? '🔒' : '📅', examLocked ? 'Pro' : (pace && pace.daysLeft >= 0 ? pace.daysLeft + 'd' : 'Set'), 'To goal', function () { openSection('settings'); }, examLocked ? 'var(--accent-gold)' : null));
   container.appendChild(tiles);
+
+  // ---------- Summary strip (D2 + D3): five headline figures and mastery distribution ----------
+  var summary = el('div', 'perf-summary-strip');
+  summary.setAttribute('aria-label', 'Progress summary');
+
+  // Five headline figures: current streak, longest streak, today, this week, all time
+  var figuresRow = el('div', 'perf-summary-figures');
+  var longestStreak = streak.best;
+  var todayWords = storage.getStudiedToday();
+  var weekWords = storage.getWeeklyCards();
+  var allTimeAnswers = storage.get('totalEncounters');
+
+  var figures = [
+    ['🔥', String(streak.streak), 'Current streak'],
+    ['🏆', String(longestStreak), 'Longest streak'],
+    ['📅', String(todayWords), 'Today'],
+    ['📆', String(weekWords), 'This week'],
+    ['∞', allTimeAnswers.toLocaleString('en-US'), 'All time']
+  ];
+  figures.forEach(function (f) {
+    var fig = el('div', 'perf-summary-fig');
+    fig.appendChild(el('div', 'perf-summary-fig-icon', f[0]));
+    fig.appendChild(el('div', 'perf-summary-fig-value', f[1]));
+    fig.appendChild(el('div', 'perf-summary-fig-label', f[2]));
+    figuresRow.appendChild(fig);
+  });
+  summary.appendChild(figuresRow);
+
+  // Mastery distribution across cards (D3)
+  var dist = cardMasteryDistribution(cards);
+  var distRow = el('div', 'perf-summary-mastery');
+  distRow.setAttribute('aria-label', 'Word mastery: ' + dist.New + ' New, ' + dist.Learning + ' Learning, ' + dist.Solid + ' Solid, ' + dist.Mastered + ' Mastered');
+  ['New', 'Learning', 'Solid', 'Mastered'].forEach(function (lv) {
+    var ls = LEVEL_STYLE[lv];
+    var chip = el('span', 'perf-mastery-chip', ls.icon + ' ' + dist[lv] + ' ' + lv);
+    chip.style.color = ls.color;
+    distRow.appendChild(chip);
+  });
+  summary.appendChild(distRow);
+
+  container.appendChild(summary);
 
   // ---------- Folded sections ----------
   // The sections live in their own area: the page itself never scrolls, and an open section scrolls inside it
