@@ -7,7 +7,7 @@
 
 import { setText, createElement, clearElement } from './dom.js';
 import { SUBJECTS } from './cardhub.js';
-import { canSpeak, cancelSpeech } from './tts.js';
+import { canSpeak, cancelSpeech, speakCard } from './tts.js';
 import { storage } from './storage.js';
 import { CARD_BY_ID } from './cardhub.js';
 import { getLanguage } from './lang/languages.js';
@@ -16,6 +16,29 @@ import { getPairOrDefault, getShowRoman } from './lang/pair.js';
 /** True when the viewport is wide enough for the two-pane tablet layout. Guarded for test environments without matchMedia. */
 function _isFcWideLayout() {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 600px)').matches;
+}
+
+/**
+ * Speak the target word of a revealed flashcard, if the setting is on and a voice is available.
+ * Fire and forget: never returns or awaits the speech promise, and never throws.
+ * @param {object} cardLike  the structured current card (with .bw or .buzzwords)
+ * @param {*} answer          the target word string from the reveal result
+ * @returns {boolean} true if speech was initiated
+ */
+export function speakRevealedCard(cardLike, answer) {
+  try {
+    if (typeof answer !== 'string' || answer.length === 0) return false;
+    if (!storage.get('flashcardAutoSpeak')) return false;
+    if (!canSpeak()) return false;
+    var hints;
+    if (cardLike && Array.isArray(cardLike.bw)) hints = cardLike.bw;
+    else if (cardLike && Array.isArray(cardLike.buzzwords)) hints = cardLike.buzzwords;
+    else hints = [];
+    speakCard({ bw: hints, ans: String(answer) }, { only: 'target', rate: 0.8 });
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 export var studyMethods = {
@@ -120,6 +143,9 @@ export var studyMethods = {
       revealBtn.style.marginTop = '16px';
       revealBtn.addEventListener('click', function () {
         self._flashcardAnswer = fm.reveal();
+        if (self._flashcardAnswer && self._flashcardAnswer.answer) {
+          speakRevealedCard(card, self._flashcardAnswer.answer);
+        }
         self.renderFlashcardScreen();
       });
       cardArea.appendChild(revealBtn);

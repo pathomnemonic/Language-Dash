@@ -98,6 +98,7 @@ var DEFAULTS = {
 
     musicOn: true,
     ttsEnabled: true,
+    flashcardAutoSpeak: true,  // the word on a flashcard is said aloud when the card is flipped
     characterVoices: true,     // the runner cheers when you score and sulks when you miss
     hapticsEnabled: true,
     dailyGoal: 20,
