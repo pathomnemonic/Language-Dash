@@ -14,6 +14,7 @@
 // The app only calls this when built with VITE_IAP_VERIFY=1.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.117.3';
+import { pinnedClient } from '../_shared/billing.js';
 import {
   describeStoreProduct, tokenKey, googleConfigured, appleStoreConfigured, googleAssertion, googleUrl, parseGoogleSubscription, parseGoogleProduct,
   appleStoreJwt, appleTransactionUrls, decodeJwsPayload, parseAppleTransaction, grantFor
@@ -21,7 +22,7 @@ import {
 
 var env = {};
 ['GOOGLE_PLAY_PACKAGE', 'GOOGLE_SA_EMAIL', 'GOOGLE_SA_PRIVATE_KEY', 'APPLE_BUNDLE_ID', 'APPLE_IAP_ISSUER_ID', 'APPLE_IAP_KEY_ID', 'APPLE_IAP_PRIVATE_KEY'].forEach(function (k) { env[k] = Deno.env.get('LD_' + k) || ''; }); // (read as LD_<name>; the shared modules use the short names)
-var admin = createClient(Deno.env.get('SUPABASE_URL') || '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '', { db: { schema: 'language_dash' }, auth: { persistSession: false } });
+var admin = pinnedClient(createClient, Deno.env.get('SUPABASE_URL') || '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '', 'language_dash', { auth: { persistSession: false } });
 
 var CORS = {
   'Access-Control-Allow-Origin': '*',

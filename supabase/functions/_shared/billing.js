@@ -26,6 +26,30 @@ var LEGACY = { languagedash_library: { plan: 'library', kind: 'payment', env: 'L
  */
 export var APP_ID = 'language_dash';
 
+/**
+ * Which Postgres schema holds this app's billing tables. Dx Dash (buzzword-dash-v2) keeps its stack in "public" and Language Dash in
+ * "language_dash": two legitimate copies in one project (C2, docs/collision-c2.md). This constant is what makes the two repos' copies of
+ * this file differ ON PURPOSE: a copy that lands in the other repo refuses to build a client instead of writing the wrong app's entitlements.
+ */
+export var APP_SCHEMA = 'language_dash';
+export var KNOWN_SCHEMAS = ['public', 'language_dash'];
+
+/**
+ * The only way a function in this repo makes a database client: pin-or-fail. `schema` must be passed explicitly and must be this app's
+ * APP_SCHEMA; a missing, unknown or other-app value throws (it never falls back to a default, which would be "public").
+ * @param {Function} createClient supabase-js createClient (passed in so this file stays free of network imports and testable)
+ * @param {string} url
+ * @param {string} key
+ * @param {string} schema
+ * @param {object} [options] any other client options (global headers, auth); `db` is always set here and cannot be overridden
+ */
+export function pinnedClient(createClient, url, key, schema, options) {
+  if (!schema) throw new Error('billing: a schema must be passed explicitly (expected "' + APP_SCHEMA + '"); refusing to build an unpinned client');
+  if (KNOWN_SCHEMAS.indexOf(schema) < 0) throw new Error('billing: unknown schema "' + schema + '" (known: ' + KNOWN_SCHEMAS.join(', ') + ')');
+  if (schema !== APP_SCHEMA) throw new Error('billing: this copy belongs to "' + APP_SCHEMA + '" and refuses the schema "' + schema + '" (the other app\'s stack)');
+  return createClient(url, key, Object.assign({}, options || {}, { db: { schema: APP_SCHEMA } }));
+}
+
 /** A subscription stays on this long past its paid period, so a late renewal does not lock anyone out for a day. */
 export var GRACE_SECONDS = 2 * 24 * 60 * 60;
 /** "Lifetime" in the database: ten years (the most a grant may be). */

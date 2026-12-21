@@ -16,7 +16,7 @@
 // Every database call goes to the language_dash schema, and only a Language Dash member may buy.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.117.3';
-import { PRODUCTS, LIFETIME_DAYS, APP_ID, chargeReturned, configuredProducts, describePrice, checkoutParams, itemCheckoutParams, portalConfig, productFor, grantsFromSubscriptions, periodEnd } from '../_shared/billing.js';
+import { pinnedClient, PRODUCTS, LIFETIME_DAYS, APP_ID, chargeReturned, configuredProducts, describePrice, checkoutParams, itemCheckoutParams, portalConfig, productFor, grantsFromSubscriptions, periodEnd } from '../_shared/billing.js';
 import { isPremiumItem } from '../_shared/premium.js';
 import { hasAppleLogin, appleConfigured, appleCodeForm, markIosToken } from '../_shared/applesignin.js';
 import { cancelBillingSubscriptions } from '../_shared/stripecancel.js';
@@ -27,7 +27,7 @@ Object.keys(PRODUCTS).forEach(function (id) { env[PRODUCTS[id].env] = Deno.env.g
 env.SITE_URL = Deno.env.get('LD_SITE_URL') || '';
 var appleEnv = {};
 ['APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY', 'APPLE_CLIENT_ID', 'APPLE_BUNDLE_ID'].forEach(function (k) { appleEnv[k] = Deno.env.get('LD_' + k) || ''; });
-var admin = createClient(Deno.env.get('SUPABASE_URL') || '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '', { db: { schema: 'language_dash' }, auth: { persistSession: false } });
+var admin = pinnedClient(createClient, Deno.env.get('SUPABASE_URL') || '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '', 'language_dash', { auth: { persistSession: false } });
 
 var CORS = {
   'Access-Control-Allow-Origin': '*',

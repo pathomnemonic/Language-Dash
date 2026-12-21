@@ -12,11 +12,11 @@
 // Every request is checked against the webhook signing secret first; anything unsigned is refused.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.117.3';
-import { verifyStripeSignature, handleEvent, chargeReturned } from '../_shared/billing.js';
+import { pinnedClient, verifyStripeSignature, handleEvent, chargeReturned } from '../_shared/billing.js';
 
 var STRIPE_KEY = Deno.env.get('LD_STRIPE_SECRET_KEY') || '';
 var SIGNING_SECRET = Deno.env.get('LD_STRIPE_WEBHOOK_SECRET') || '';
-var db = createClient(Deno.env.get('SUPABASE_URL') || '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '', { db: { schema: 'language_dash' }, auth: { persistSession: false } });
+var db = pinnedClient(createClient, Deno.env.get('SUPABASE_URL') || '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '', 'language_dash', { auth: { persistSession: false } });
 
 async function getSubscription(id) {
   var res = await fetch('https://api.stripe.com/v1/subscriptions/' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + STRIPE_KEY } });
