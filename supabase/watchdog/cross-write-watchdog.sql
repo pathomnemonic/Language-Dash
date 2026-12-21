@@ -35,3 +35,11 @@ where schemaname = 'public'
   and relname in ('weekly_study', 'player_trophies', 'friends', 'friend_blocks', 'match_invites', 'player_saves', 'player_saves_backup',
                   'player_profiles', 'scores', 'activity_events', 'activity_kudos', 'ranked_queue', 'ranked_matches', 'study_groups', 'group_members')
 order by relname;
+
+-- 4. Cross-processed Stripe events: the same event id handled by both stacks. Must be 0 rows once the Dx webhook ignores other apps' events.
+--    (Dec 2026: two ids were found here, the proof of the cross-write recorded in docs/collision-c2.md.)
+select event_id
+from public.pro_stripe_events
+intersect
+select event_id
+from language_dash.pro_stripe_events;

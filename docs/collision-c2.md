@@ -30,6 +30,14 @@ Current Language Dash builds do not write them. The leaderboard client is pinned
 - CORS is `*`. That is acceptable because the function needs a bearer token, but it is worth a deliberate decision.
 - Not reviewed here: `ld-iap-verify`, `ld-remove-signin`, `ld-stripe-webhook` (the webhook authenticates by Stripe signature, `verifyStripeSignature`).
 
+## Finding: a cross-write happened (live record, Dec 2026)
+
+Two Stripe events (an `invoice.paid` and a `checkout.session.completed`) were handled by both stacks within about 90 ms on Nov 23, 2026. One Language Dash purchase was granted in both `language_dash` and `public`, with the same customer, user and `until`. The Dx webhook never stamps `metadata.app`, has no app check, and grants on `user_id` plus a plan match, so an LD-stamped session delivered to the Dx endpoint is granted in `public`. The reverse cannot happen: this repo's webhook ignores anything not stamped `language_dash` (`isOurs`).
+
+So the overlap is a cross-write, not one person legitimately holding both apps. Language Dash code was not the writer. The fix belongs in Dx's webhook: ignore events whose subscription or session metadata says `app = language_dash` (works for in-flight Dx subscriptions that have no stamp), and later stamp Dx's own sessions. The LD redeploys in this pack close only the LD side.
+
+Open: the leftover rows in `public` for that purchase (customer link, entitlement, grant, two event ids) are for the Dx owner to decide; this pack does not delete them. Until the Dx webhook is fixed, the next renewal of that subscription will be granted in `public` again, so check the `until` on the grant for the date. Watchdog queries 1 and 4 will show the known overlap until the residue is dealt with.
+
 ## Residual risk
 
 The copies will keep drifting; any shared fix must be applied twice on purpose. The guard covers only code that goes through `billing.js`. RPC name resolution (L4) is unchanged.
