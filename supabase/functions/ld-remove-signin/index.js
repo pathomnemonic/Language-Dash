@@ -21,6 +21,7 @@
 // Supabase sets SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY itself.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.117.3';
+import { pinnedClient } from '../_shared/billing.js';
 import { appleConfigured, appleRevokeForm, revokeSucceeded, hasAppleLogin, revokeTarget } from '../_shared/applesignin.js';
 import { cancelBillingSubscriptions } from '../_shared/stripecancel.js';
 
@@ -29,7 +30,7 @@ var STRIPE_KEY = Deno.env.get('LD_STRIPE_SECRET_KEY') || '';
 var appleEnv = {};
 ['APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY', 'APPLE_CLIENT_ID', 'APPLE_BUNDLE_ID'].forEach(function (k) { appleEnv[k] = Deno.env.get('LD_' + k) || ''; });
 var SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
-var admin = createClient(SUPABASE_URL, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '', { db: { schema: 'language_dash' }, auth: { persistSession: false } });
+var admin = pinnedClient(createClient, SUPABASE_URL, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '', 'language_dash', { auth: { persistSession: false } });
 
 var CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -106,7 +107,7 @@ Deno.serve(async function (req) {
     }
 
     // 4. this app's data, as the caller (best effort), then the payment records
-    var callerDb = createClient(SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY') || '', { db: { schema: 'language_dash' }, global: { headers: { Authorization: 'Bearer ' + jwt } }, auth: { persistSession: false } });
+    var callerDb = pinnedClient(createClient, SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY') || '', 'language_dash', { global: { headers: { Authorization: 'Bearer ' + jwt } }, auth: { persistSession: false } });
     try {
       var mine = await callerDb.rpc('delete_my_ld_data');
       if (mine && mine.error) console.warn('ld-remove-signin: delete_my_ld_data said', mine.error.message);
